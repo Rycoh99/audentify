@@ -35,6 +35,7 @@
   };
 
   const els = {
+    stagePanel: document.querySelector(".stage-panel"),
     tabs: Array.from(document.querySelectorAll(".mode-tab")),
     controlsFile: $("controls-file"),
     controlsUrl: $("controls-url"),
@@ -276,6 +277,13 @@
     return { filename, rest: m ? m[2] : "" };
   }
 
+  function setStageState(kind) {
+    if (!els.stagePanel) return;
+    els.stagePanel.classList.toggle("state-searching", kind === "searching");
+    els.stagePanel.classList.toggle("state-matched", kind === "matched");
+    els.stagePanel.classList.toggle("state-failed", kind === "failed");
+  }
+
   // --- Mode switching ---
 
   function setMode(mode) {
@@ -302,7 +310,12 @@
     const ytHref = top.youtube_id
       ? `https://youtu.be/${encodeURIComponent(top.youtube_id)}`
       : top.youtube_url || `https://www.youtube.com/results?search_query=${query}`;
-    const ytLabel = ytDirect ? "YouTube" : "search on YouTube";
+    const directYtHtml = ytDirect
+      ? `<a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`
+      : "";
+    const searchYtHtml = ytDirect
+      ? ""
+      : `<a class="action-link search-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`;
     const spHref = `https://open.spotify.com/search/${query}`;
     const scHref = `https://soundcloud.com/search?q=${query}`;
 
@@ -311,7 +324,11 @@
       : `<div class="cover-art mono">no art</div>`;
 
     const metaParts = [];
-    if (data.elapsed_s) metaParts.push(`<span class="mono">${esc(data.elapsed_s)}s</span>`);
+    if (data.clip_s) {
+      const clipDisp = data.clip_s >= 1 ? Math.round(data.clip_s) : Number(data.clip_s.toFixed(1));
+      metaParts.push(`<span class="mono">listened for ${esc(clipDisp)}s</span>`);
+    }
+    if (data.elapsed_s) metaParts.push(`<span class="mono">matched in ${esc(data.elapsed_s)}s</span>`);
     let copyFilename = null;
     if (extraMeta) {
       const parsedFile = parseFileSource(extraMeta);
@@ -370,16 +387,21 @@
           ${artistHtml}
           <div class="result-meta">${metaParts.join("")}</div>
           <div class="result-actions">
-            <a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">${ytLabel}</a>
-            <a class="action-link" href="${esc(spHref)}" target="_blank" rel="noopener">search on Spotify</a>
-            <a class="action-link" href="${esc(scHref)}" target="_blank" rel="noopener">search on SoundCloud</a>
             <button type="button" class="action-link" id="copy-match-btn">copy</button>
+            ${directYtHtml}
+          </div>
+          <div class="result-search-group">
+            <span class="result-search-label mono">search:</span>
+            ${searchYtHtml}
+            <a class="action-link search-link" href="${esc(scHref)}" target="_blank" rel="noopener">SoundCloud</a>
+            <a class="action-link search-link" href="${esc(spHref)}" target="_blank" rel="noopener">Spotify</a>
           </div>
         </div>
       </div>
       ${altHtml}
     `;
     els.resultArea.classList.remove("hidden");
+    setStageState("matched");
     $("copy-match-btn")?.addEventListener("click", () => copyText(fullLabel));
     bindCopyTrigger($("copy-title-btn"), fullLabel);
     if (top.artist) bindCopyTrigger($("copy-artist-btn"), top.artist);
@@ -416,8 +438,13 @@
     el.classList.add("hidden");
     void el.offsetWidth;
     el.classList.remove("hidden");
+    setStageState("failed");
     el.querySelector(".workspace-status-close")?.addEventListener("click", () => {
       clearWorkspaceStatus(mode);
+      const hasMatchCard =
+        !els.resultArea.classList.contains("hidden") &&
+        Boolean(els.resultArea.querySelector(".result-card:not(.error)"));
+      setStageState(hasMatchCard ? "matched" : "");
     });
   }
 
@@ -432,6 +459,7 @@
       </div>
     `;
     els.resultArea.classList.remove("hidden");
+    setStageState("failed");
   }
 
   // --- Shared Interactive Timeline Scrubber helper ---
@@ -830,6 +858,7 @@
 
   function setupMediaPreview(file, info) {
     resetMediaPlayers();
+    setStageState("");
     state.mediaFile = file;
     state.mediaInfo = info;
     state.mediaTrackIdx = 0;
@@ -937,6 +966,7 @@
     const info = state.mediaInfo;
     clearWorkspaceStatus("file");
     state.fileRecognizing = true;
+    setStageState("searching");
     syncFileRecognizeButton();
     els.fileRecognizeBtn.textContent = "slicing locally…";
     try {
@@ -950,7 +980,7 @@
         track: state.mediaTrackIdx,
       });
 
-      els.fileRecognizeBtn.textContent = `matching (${formatBytes(oggBuffer.byteLength)})…`;
+      els.fileRecognizeBtn.textContent = "matching…";
       const resp = await fetch("/api/recognize-opus", {
         method: "POST",
         headers: { "Content-Type": "audio/ogg" },
@@ -962,10 +992,15 @@
         throw new Error(`Google S3 gRPC error ${data.grpc_status}: ${data.grpc_message || ""}`);
       }
       if (data.matched) {
+        const totalDur = info.duration || 0;
+        const clipSec =
+          totalDur > 0
+            ? Math.max(0, Math.min(totalDur, state.mediaStart + state.mediaDuration) - state.mediaStart)
+            : state.mediaDuration;
         const trackSuffix = info.audio_tracks.length > 1 ? ` · track ${state.mediaTrackIdx + 1}` : "";
         const extra = `${file.name}${trackSuffix} @ ${formatTime(state.mediaStart)}`;
         addHistoryEntry(data.matches[0], `file:${file.name}${trackSuffix}`);
-        renderMatch(data, extra, { copyFilename: file.name });
+        renderMatch({ ...data, clip_s: clipSec }, extra, { copyFilename: file.name });
       } else {
         const totalDur = info.duration || 0;
         const endSec =
@@ -1064,6 +1099,7 @@
 
       els.urlTimelineWrap.classList.toggle("hidden", Boolean(data.is_live || !data.duration));
       els.urlWorkspace.classList.remove("hidden");
+      setStageState("");
       updateUrlTimeline();
       if (data.initial_start > 0) {
         showToast(`jumped to url timestamp ${formatTime(data.initial_start)}`);
@@ -1108,6 +1144,7 @@
     if (!state.urlSession) return;
     const sess = state.urlSession;
     clearWorkspaceStatus("url");
+    setStageState("searching");
     els.urlRecognizeBtn.disabled = true;
     els.urlRecognizeBtn.textContent = "recognizing…";
     try {
@@ -1125,9 +1162,14 @@
         throw new Error(`Google S3 gRPC error ${data.grpc_status}: ${data.grpc_message || ""}`);
       }
       if (data.matched) {
+        const totalDur = sess.duration || 0;
+        const clipSec =
+          totalDur > 0
+            ? Math.max(0, Math.min(totalDur, state.urlStart + state.urlDuration) - state.urlStart)
+            : state.urlDuration;
         const src = `${(sess.extractor || "url").toLowerCase()}:${sess.title.slice(0, 48)}`;
         addHistoryEntry(data.matches[0], src);
-        renderMatch(data, `${sess.extractor} @ ${formatTime(state.urlStart)}`);
+        renderMatch({ ...data, clip_s: clipSec }, `${sess.extractor} @ ${formatTime(state.urlStart)}`);
       } else {
         const totalDur = sess.duration || 0;
         const endSec =
@@ -1264,7 +1306,19 @@
         if (urlTab) urlTab.disabled = true;
       }
     }
-    setMode("file");
+    const prefillUrl = new URLSearchParams(window.location.search).get("url")?.trim();
+    if (prefillUrl && state.urlModeAvailable && !state.publicMode) {
+      setMode("url");
+      els.urlInput.value = prefillUrl;
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("url");
+        window.history.replaceState({}, "", cleanUrl.toString());
+      } catch {}
+      probeUrl(prefillUrl);
+    } else {
+      setMode("file");
+    }
   }
 
   // --- Event Wiring ---

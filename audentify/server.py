@@ -368,7 +368,6 @@ def _make_handler(ctx: AppContext):
                 elapsed = round(time.monotonic() - t0, 2)
                 payload = result.to_dict()
                 payload["elapsed_s"] = elapsed
-                payload["payload_bytes"] = len(ogg_bytes)
                 self._send_json(payload)
             except Exception as exc:
                 if ctx.public_mode:

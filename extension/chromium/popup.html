@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>audentify</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="popup-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">audentify</div>
+      </div>
+      <button id="settings-toggle-btn" type="button" class="ghost-btn small">settings</button>
+    </header>
+
+    <!-- MAIN VIEW (LISTEN + HISTORY) -->
+    <div id="main-view">
+      <nav class="mode-tabs" role="tablist" aria-label="extension view">
+        <button class="mode-tab active" data-tab="listen" role="tab" aria-selected="true">listen</button>
+        <button class="mode-tab" data-tab="history" role="tab" aria-selected="false">
+          history <span id="history-count" class="tab-count mono">0</span>
+        </button>
+      </nav>
+
+      <!-- LISTEN TAB -->
+      <section id="panel-listen" class="panel">
+        <div id="tab-bar" class="tab-bar">
+          <span class="tab-bar-label mono">tab</span>
+          <span id="tab-title" class="tab-bar-title">loading active tab…</span>
+        </div>
+
+        <!-- Idle / Ready Trigger -->
+        <div id="listen-idle" class="listen-box">
+          <button id="listen-btn" type="button" class="primary-btn listen-cta">
+            listen to tab
+          </button>
+          <div class="listen-sub mono">
+            <span id="listen-summary">15s clip · early match at 6s</span>
+          </div>
+        </div>
+
+        <!-- Active Capture / Recognizing State -->
+        <div id="listen-active" class="listen-box active hidden">
+          <div class="active-head">
+            <span id="active-status" class="active-status">listening to tab…</span>
+            <span id="active-timer" class="active-timer mono">0:00 / 0:15</span>
+          </div>
+
+          <div id="level-meter" class="level-meter" aria-hidden="true"></div>
+
+          <div class="progress-track">
+            <div id="listen-progress-bar" class="progress-bar"></div>
+          </div>
+
+          <div id="silent-warning" class="silent-warning hidden">
+            no audio detected — check that the tab is playing and unmuted
+          </div>
+
+          <div class="active-actions">
+            <button id="match-now-btn" type="button" class="primary-btn small" disabled>match now</button>
+            <button id="cancel-btn" type="button" class="secondary-btn small">cancel</button>
+          </div>
+        </div>
+
+        <!-- Match / No-match / Error Area -->
+        <div id="result-area" class="result-area hidden"></div>
+
+        <!-- Web App Handoff Footer -->
+        <div class="panel-footer">
+          <button id="web-handoff-btn" type="button" class="link-btn">open audentify web app ↗</button>
+        </div>
+      </section>
+
+      <!-- HISTORY TAB -->
+      <section id="panel-history" class="panel hidden">
+        <div class="history-toolbar">
+          <input id="history-search" type="search" placeholder="filter song, artist, tab…" autocomplete="off" />
+          <button id="export-history-btn" type="button" class="ghost-btn small" title="export history as json">export</button>
+          <button id="clear-history-btn" type="button" class="ghost-btn small">clear</button>
+        </div>
+        <div id="history-list" class="history-list">
+          <div class="history-empty">no matches recorded yet</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- SETTINGS VIEW -->
+    <section id="settings-view" class="panel settings-panel hidden">
+      <div class="settings-section">
+        <label for="server-url-input" class="section-label">audentify server url</label>
+        <form id="server-form" class="server-form">
+          <input
+            id="server-url-input"
+            type="url"
+            placeholder="https://audentify.rycoh.net"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button id="save-server-btn" type="submit" class="primary-btn small">save</button>
+        </form>
+        <div class="preset-row">
+          <button type="button" class="preset-btn mono" data-url="https://audentify.rycoh.net">audentify.rycoh.net</button>
+          <button type="button" class="preset-btn mono" data-url="http://127.0.0.1:8765">127.0.0.1:8765</button>
+        </div>
+        <div id="server-health-detail" class="settings-note mono">checking server…</div>
+      </div>
+
+      <div class="settings-section">
+        <span class="section-label">max clip length</span>
+        <div id="dur-pills" class="duration-pills">
+          <button type="button" class="pill" data-sec="8">8s</button>
+          <button type="button" class="pill" data-sec="12">12s</button>
+          <button type="button" class="pill active" data-sec="15">15s</button>
+          <button type="button" class="pill" data-sec="20">20s</button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <label class="toggle-row">
+          <span class="toggle-copy">
+            <strong>early match (~6s)</strong>
+            <span>check for a quick match while continuing to listen</span>
+          </span>
+          <input id="early-match-toggle" type="checkbox" checked />
+          <span class="toggle-box" aria-hidden="true"></span>
+        </label>
+
+        <label class="toggle-row">
+          <span class="toggle-copy">
+            <strong>auto-listen on open</strong>
+            <span>start capturing immediately when clicking the icon</span>
+          </span>
+          <input id="auto-listen-toggle" type="checkbox" />
+          <span class="toggle-box" aria-hidden="true"></span>
+        </label>
+      </div>
+
+      <div class="settings-footer">
+        <button id="shortcuts-btn" type="button" class="link-btn">configure shortcuts ↗</button>
+        <span class="mono settings-ver">v0.1.0</span>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

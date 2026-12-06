@@ -12,6 +12,7 @@
 ## features
 
 * **file / video mode (100% client-side):** drop any local audio or video file, scrub to the region you want, pick an audio track, and extract a short 16 kHz mono Ogg Opus clip directly in the browser via `ffmpeg.wasm` (`WORKERFS` — zero file uploads, no file-size cap)
+* **browser extensions (`extension/chromium/`, `extension/firefox/`):** one-click tab audio recognition using native WebCodecs `AudioEncoder` + pure-JS Ogg Opus muxing (zero WASM, works directly against `audentify.rycoh.net` or a self-hosted server)
 * **url mode (self-hosted):** paste a YouTube, SoundCloud, TikTok, Instagram, Twitch, or media URL (`?t=` timestamps auto-detected) to probe and recognize just the selected slice via `yt-dlp` + `ffmpeg`
 * **cli & api:** standalone CLI (`recognize.py`) and a zero-ffmpeg `/api/recognize-opus` relay endpoint that works on the public instance too (ready for browser extensions running client-side WASM)
 * **zero python dependencies:** runs on Python stdlib + `curl --http2`
@@ -34,6 +35,20 @@ python3 app.py --open
 ```
 
 by default the server listens on `http://127.0.0.1:8765`, use `--host` and `--port` to override
+
+### browser extensions
+
+#### chromium (Chrome, Edge, Brave, Vivaldi, Arc)
+
+1. open `chrome://extensions` and enable **Developer mode**
+2. click **Load unpacked** and select `extension/chromium/`
+3. click the `audentify` toolbar icon (or press `Alt+Shift+L`) on any tab playing audio — defaults to `https://audentify.rycoh.net` and can be pointed at a self-hosted server in settings
+
+#### firefox (Firefox 130+)
+
+1. open `about:debugging#/runtime/this-firefox`
+2. click **Load Temporary Add-on…** and select `extension/firefox/manifest.json`
+3. play audio/video in any tab and click the `audentify` icon (or press `Alt+Shift+L`) — captures HTML5 `<video>`/`<audio>` (including iframes and Shadow DOM) on demand via `activeTab`, with zero WASM and zero `<all_urls>` permissions
 
 ### cli
 

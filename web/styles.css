@@ -110,6 +110,20 @@ button, input, select, textarea {
 
 .stage-panel {
   padding: 22px;
+  border: 2px solid var(--border);
+  transition: border-color 0.16s ease;
+}
+
+.stage-panel.state-searching {
+  border-color: var(--blue);
+}
+
+.stage-panel.state-matched {
+  border-color: var(--green);
+}
+
+.stage-panel.state-failed {
+  border-color: var(--red);
 }
 
 /* Mode tabs — 2 crisp attached tabs */
@@ -1013,6 +1027,19 @@ input:focus {
   margin-top: 14px;
 }
 
+.result-search-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.result-search-label {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
 .action-link {
   display: inline-flex;
   align-items: center;
@@ -1025,6 +1052,14 @@ input:focus {
   font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.action-link.search-link {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-muted);
+  padding: 6px 11px;
+  font-size: 0.84rem;
 }
 
 .action-link:hover {

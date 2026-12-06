@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "audentify",
+  "version": "0.1.0",
+  "description": "Identify music playing in any browser tab via Google Sound Search — zero uploads, zero WASM.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "audentify — identify music",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "tabCapture",
+    "activeTab",
+    "offscreen",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://audentify.rycoh.net/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+A"
+      },
+      "description": "Open audentify popup"
+    },
+    "identify-tab": {
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
+      "description": "Identify song playing in the current tab"
+    }
+  }
+}
