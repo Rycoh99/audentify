@@ -71,18 +71,16 @@ button, input, select, textarea {
 
 .brand {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  align-items: baseline;
+  gap: 12px;
 }
 
 .brand-mark {
-  background: var(--accent);
-  color: var(--accent-inv);
+  color: var(--text);
   font-family: var(--font-mono);
   font-weight: 600;
-  font-size: 1.08rem;
-  letter-spacing: 0.08em;
-  padding: 6px 12px;
+  font-size: 1.18rem;
+  letter-spacing: 0.04em;
 }
 
 .brand-sub {
@@ -1268,9 +1266,8 @@ input:focus {
 
 .footer-block {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .footer-label {
@@ -1278,11 +1275,15 @@ input:focus {
   font-size: 0.78rem;
   color: var(--text-muted);
   text-transform: lowercase;
-  flex-shrink: 0;
 }
 
-.footer-block p {
+.footer-list {
   margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   color: var(--text-dim);
   line-height: 1.5;
 }
