@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>audentify — sound search</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-box">
+      <div id="drop-overlay-sub" class="drop-title">drop any audio/video file — zero file uploads, only the extracted audio clip is sent to Google</div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">audentify</div>
+        <span class="brand-sub">sound search</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="stage-panel">
+        <nav class="mode-tabs" role="tablist" aria-label="input mode">
+          <button class="mode-tab active" data-mode="file" role="tab">file / video</button>
+          <button class="mode-tab" data-mode="url" role="tab">url</button>
+        </nav>
+
+        <!-- FILE / VIDEO MODE (100% client-side ffmpeg.wasm) -->
+        <div id="controls-file" class="mode-controls">
+          <input id="file-input" type="file" accept="audio/*,video/*,.mkv,.mp4,.mov,.webm,.avi,.flac,.mp3,.wav,.ogg,.opus,.m4a,.aac" hidden />
+
+          <div id="file-dropzone" class="file-dropzone">
+            <div class="dropzone-text">
+              <strong id="file-name-label">select audio or video file</strong>
+              <span id="file-dropzone-sub">click or drag &amp; drop any audio/video file — zero file uploads, only the extracted audio clip is sent to Google</span>
+            </div>
+          </div>
+
+          <div id="file-upload-progress" class="upload-progress hidden">
+            <div class="upload-progress-head">
+              <span id="file-upload-label">loading local audio engine…</span>
+              <span id="file-upload-pct" class="mono">0%</span>
+            </div>
+            <div class="progress-track">
+              <div id="file-upload-bar" class="progress-bar"></div>
+            </div>
+          </div>
+
+          <div id="media-workspace" class="media-workspace hidden">
+            <div class="media-header">
+              <div class="media-title-wrap">
+                <strong id="media-filename" class="media-filename"></strong>
+                <span id="media-meta" class="media-meta mono"></span>
+              </div>
+              <div class="media-header-actions">
+                <button id="change-file-btn" type="button" class="secondary-btn small">change file</button>
+              </div>
+            </div>
+
+            <div id="media-player-box" class="media-player-box">
+              <video id="media-video" class="media-video hidden" controls playsinline preload="metadata"></video>
+              <audio id="media-audio" class="media-audio hidden" controls preload="metadata"></audio>
+              <div id="media-player-note" class="player-note hidden"></div>
+            </div>
+
+            <div id="track-selector-wrap" class="track-selector-wrap hidden">
+              <div class="section-label-row">
+                <span class="section-label">audio track</span>
+                <span id="track-count-badge" class="mini-badge"></span>
+              </div>
+              <div id="track-list" class="track-list"></div>
+            </div>
+
+            <div id="file-timeline-wrap" class="timeline-section">
+              <div class="timeline-head">
+                <span class="section-label">recognition region</span>
+                <span id="file-region-readout" class="mono region-readout">0:00 – 0:15</span>
+              </div>
+              <div id="file-timeline" class="timeline-bar" role="group" aria-label="select recognition region">
+                <div id="file-timeline-window" class="timeline-window">
+                  <div class="timeline-handle timeline-handle-left" data-edge="start" title="drag to adjust start"></div>
+                  <div class="timeline-handle timeline-handle-right" data-edge="end" title="drag to adjust end"></div>
+                </div>
+                <div id="file-timeline-playhead" class="timeline-playhead"></div>
+              </div>
+              <div class="timeline-ticks mono">
+                <span>0:00</span>
+                <span id="file-timeline-end">0:00</span>
+              </div>
+            </div>
+
+            <div class="region-controls">
+              <div class="field-group">
+                <label for="file-start-input">start (mm:ss)</label>
+                <div class="input-with-btn">
+                  <input id="file-start-input" type="text" value="0:00" class="time-input mono" />
+                  <button id="use-playhead-btn" type="button" class="secondary-btn small" title="set start to current player time">use playhead</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="file-end-input">end (mm:ss)</label>
+                <input id="file-end-input" type="text" value="0:15" class="time-input mono" />
+              </div>
+
+              <div class="field-group">
+                <label>clip length</label>
+                <div class="duration-pills" id="file-dur-pills">
+                  <button type="button" class="pill" data-sec="8">8s</button>
+                  <button type="button" class="pill active" data-sec="15">15s</button>
+                  <button type="button" class="pill" data-sec="20">20s</button>
+                  <button type="button" class="pill" data-sec="25">25s</button>
+                </div>
+              </div>
+
+              <button id="file-recognize-btn" type="button" class="primary-btn cta-btn">
+                recognize selection
+              </button>
+            </div>
+
+            <div id="file-status" class="workspace-status hidden" role="status" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <!-- URL MODE -->
+        <div id="controls-url" class="mode-controls hidden">
+          <form id="url-form" class="url-form">
+            <input
+              id="url-input"
+              type="url"
+              placeholder="paste YouTube, SoundCloud, TikTok, Instagram, Twitch, or media url…"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="url-probe-btn" type="submit" class="primary-btn">load url</button>
+          </form>
+          <p class="mode-hint" style="margin-top:8px">
+            timestamps like <code>?t=1m30s</code> are auto-detected. only the selected slice is fetched.
+          </p>
+
+          <div id="url-workspace" class="url-workspace hidden">
+            <div class="url-card">
+              <img id="url-thumb" class="url-thumb hidden" alt="" referrerpolicy="no-referrer" />
+              <div class="url-card-body">
+                <div class="url-badges">
+                  <span id="url-extractor" class="mini-badge accent"></span>
+                  <span id="url-duration-badge" class="mini-badge mono"></span>
+                </div>
+                <strong id="url-title" class="url-title"></strong>
+                <div id="url-uploader" class="url-uploader"></div>
+              </div>
+              <a id="url-open-link" class="icon-btn" target="_blank" rel="noopener" title="open original url">↗</a>
+            </div>
+
+            <div id="url-chapters-wrap" class="chapters-wrap hidden">
+              <div class="section-label">chapters</div>
+              <div id="url-chapters" class="chapters-list"></div>
+            </div>
+
+            <div id="url-timeline-wrap" class="timeline-section">
+              <div class="timeline-head">
+                <span class="section-label">recognition region</span>
+                <span id="url-region-readout" class="mono region-readout">0:00 – 0:15</span>
+              </div>
+              <div id="url-timeline" class="timeline-bar" role="group" aria-label="select url region">
+                <div id="url-timeline-window" class="timeline-window">
+                  <div class="timeline-handle timeline-handle-left" data-edge="start" title="drag to adjust start"></div>
+                  <div class="timeline-handle timeline-handle-right" data-edge="end" title="drag to adjust end"></div>
+                </div>
+              </div>
+              <div class="timeline-ticks mono">
+                <span>0:00</span>
+                <span id="url-timeline-end">0:00</span>
+              </div>
+            </div>
+
+            <div class="region-controls">
+              <div class="field-group">
+                <label for="url-start-input">start (mm:ss)</label>
+                <input id="url-start-input" type="text" value="0:00" class="time-input mono" />
+              </div>
+
+              <div class="field-group">
+                <label for="url-end-input">end (mm:ss)</label>
+                <input id="url-end-input" type="text" value="0:15" class="time-input mono" />
+              </div>
+
+              <div class="field-group">
+                <label>clip length</label>
+                <div class="duration-pills" id="url-dur-pills">
+                  <button type="button" class="pill" data-sec="8">8s</button>
+                  <button type="button" class="pill active" data-sec="15">15s</button>
+                  <button type="button" class="pill" data-sec="20">20s</button>
+                  <button type="button" class="pill" data-sec="25">25s</button>
+                </div>
+              </div>
+
+              <div class="url-action-btns">
+                <button id="url-preview-btn" type="button" class="secondary-btn">preview slice</button>
+                <button id="url-recognize-btn" type="button" class="primary-btn cta-btn">recognize region</button>
+              </div>
+            </div>
+
+            <div id="url-status" class="workspace-status hidden" role="status" aria-live="polite"></div>
+
+            <div id="url-preview-box" class="url-preview-box hidden">
+              <audio id="url-preview-audio" class="media-audio" controls></audio>
+            </div>
+          </div>
+        </div>
+
+        <!-- RESULT CARD -->
+        <div id="result-area" class="result-area hidden"></div>
+      </section>
+
+      <!-- LOCAL BROWSER HISTORY SIDEBAR -->
+      <aside class="history-panel">
+        <div class="history-header">
+          <div class="history-title-group">
+            <h2>history</h2>
+            <span id="history-count" class="mini-badge mono">0</span>
+          </div>
+          <div class="history-header-btns">
+            <button id="export-history-btn" class="ghost-btn small" title="export history as json">export</button>
+            <button id="clear-history-btn" class="ghost-btn small">clear</button>
+          </div>
+        </div>
+        <div class="history-search-wrap">
+          <input id="history-search" type="search" placeholder="filter song, artist, file…" autocomplete="off" />
+        </div>
+        <div id="history-list" class="history-list">
+          <div class="history-empty">no matches recorded yet</div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

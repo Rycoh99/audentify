@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# Local captures, personal history, and reverse-engineering tooling
+captures/
+data/
+tools/
+.balena/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
