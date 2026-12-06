@@ -63,7 +63,8 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 12px 20px;
   padding-bottom: 16px;
   margin-bottom: 22px;
   border-bottom: 1px solid var(--border);
@@ -86,6 +87,27 @@ button, input, select, textarea {
 .brand-sub {
   font-size: 1.02rem;
   color: var(--text-muted);
+}
+
+.topbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-inv);
 }
 
 /* Main grid */

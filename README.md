@@ -94,6 +94,10 @@ docker run -d --name audentify --restart unless-stopped \
 * `POST /api/url/<id>/recognize` — extract and recognize a region from a probed URL *(disabled in public mode)*
 * `GET /api/url/<id>/preview?start=0&duration=15` — stream an Ogg preview of the selected URL slice *(disabled in public mode)*
 
+## license
+
+licensed under the [GNU Affero General Public License v3.0](LICENSE)
+
 ## disclaimer
 
 strictly non-commercial, independent open-source project — not affiliated with or endorsed by Google
