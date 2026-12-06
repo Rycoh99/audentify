@@ -38,7 +38,7 @@ by default the server listens on `http://127.0.0.1:8765`, use `--host` and `--po
 
 ### browser extensions
 
-#### chromium (Chrome, Edge, Brave, Vivaldi, Arc)
+#### chromium (Chrome, Edge, Brave, Helium, etc.)
 
 1. open `chrome://extensions` and enable **Developer mode**
 2. click **Load unpacked** and select `extension/chromium/`
