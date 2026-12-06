@@ -64,6 +64,7 @@
     fileStartInput: $("file-start-input"),
     fileEndInput: $("file-end-input"),
     usePlayheadBtn: $("use-playhead-btn"),
+    useEndPlayheadBtn: $("use-end-playhead-btn"),
     fileDurPills: Array.from(document.querySelectorAll("#file-dur-pills .pill")),
     fileRecognizeWrap: $("file-recognize-wrap"),
     fileRecognizeBtn: $("file-recognize-btn"),
@@ -1320,6 +1321,42 @@
     state.mediaStart = player.currentTime || 0;
     updateFileTimeline();
     showToast(`start set to ${formatTime(state.mediaStart)}`);
+  });
+
+  els.useEndPlayheadBtn.addEventListener("click", () => {
+    const player = getActiveMediaPlayer();
+    if (!player) return;
+    const total = state.mediaInfo?.duration || 0;
+    let targetEnd = player.currentTime || 0;
+    if (total > 0) targetEnd = Math.min(total, targetEnd);
+    const minClip = total > 0 ? Math.min(MIN_CLIP_SEC, total) : MIN_CLIP_SEC;
+    const maxClip = total > 0 ? Math.min(MAX_CLIP_SEC, total) : MAX_CLIP_SEC;
+
+    if (targetEnd < minClip) {
+      state.mediaStart = 0;
+      state.mediaDuration = minClip;
+      updateFileTimeline();
+      showToast(`clip length min is ${Math.round(minClip)}s`);
+      return;
+    }
+
+    const diff = targetEnd - state.mediaStart;
+    if (diff > maxClip) {
+      state.mediaStart = Math.max(0, targetEnd - maxClip);
+      state.mediaDuration = maxClip;
+      updateFileTimeline();
+      showToast(`end set to ${formatTime(targetEnd)} (max ${Math.round(maxClip)}s)`);
+    } else if (diff < minClip) {
+      const keepDur = diff <= 0 ? Math.min(maxClip, Math.max(minClip, state.mediaDuration)) : minClip;
+      state.mediaStart = Math.max(0, targetEnd - keepDur);
+      state.mediaDuration = Math.max(minClip, targetEnd - state.mediaStart);
+      updateFileTimeline();
+      showToast(`end set to ${formatTime(targetEnd)}`);
+    } else {
+      state.mediaDuration = diff;
+      updateFileTimeline();
+      showToast(`end set to ${formatTime(targetEnd)}`);
+    }
   });
 
   els.fileDurPills.forEach((pill) => {

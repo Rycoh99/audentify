@@ -4,6 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>audentify — sound search</title>
+  <meta name="description" content="music recognition web app powered by Google Sound Search" />
+  <meta name="theme-color" content="#e8e8ec" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="audentify" />
+  <meta property="og:description" content="music recognition web app powered by Google Sound Search" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="audentify" />
+  <meta name="twitter:description" content="music recognition web app powered by Google Sound Search" />
   <link rel="stylesheet" href="/vendor/fonts/fonts.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -98,13 +106,16 @@
                 <label for="file-start-input">start (mm:ss)</label>
                 <div class="input-with-btn">
                   <input id="file-start-input" type="text" value="0:00" class="time-input mono" />
-                  <button id="use-playhead-btn" type="button" class="secondary-btn small" title="set start to current player time">use playhead</button>
+                  <button id="use-playhead-btn" type="button" class="secondary-btn small" title="set start to current playhead position">set to playhead pos.</button>
                 </div>
               </div>
 
               <div class="field-group">
                 <label for="file-end-input">end (mm:ss)</label>
-                <input id="file-end-input" type="text" value="0:15" class="time-input mono" />
+                <div class="input-with-btn">
+                  <input id="file-end-input" type="text" value="0:15" class="time-input mono" />
+                  <button id="use-end-playhead-btn" type="button" class="secondary-btn small" title="set end to current playhead position">set to playhead pos.</button>
+                </div>
               </div>
 
               <div class="field-group">
