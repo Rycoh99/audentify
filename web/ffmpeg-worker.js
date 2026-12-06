@@ -4,6 +4,7 @@ let core = null;
 let loadPromise = null;
 let mountedPath = null;
 let mountedTracks = [];
+let mountedDuration = 0;
 let mountDir = "/mnt";
 let activeLogs = [];
 
@@ -78,6 +79,7 @@ function unmountCurrent() {
   } catch {}
   mountedPath = null;
   mountedTracks = [];
+  mountedDuration = 0;
 }
 
 function mountFile(file) {
@@ -212,6 +214,7 @@ async function handleProbe(id, file) {
     throw new Error("no audio tracks found in this file.");
   }
   mountedTracks = info.audio_tracks;
+  mountedDuration = info.duration || 0;
   return info;
 }
 
@@ -257,33 +260,51 @@ async function handleSlice(id, { start = 0, duration = 15, track = 0 }) {
 
 async function handlePreview(id, { track = 0 }) {
   if (!core || !mountedPath) {
-    throw new Error("no media file loaded.");
+    throw new Error("no media file loaded");
   }
   const codec = (mountedTracks[track]?.codec || "").toLowerCase();
 
-  // Fast stream-copy remux (~6ms) for browser-native codecs; stereo MP3 transcode fallback otherwise
-  // (avoids @ffmpeg/core WASM stereo libopus crash).
+  // Fast stream-copy remux for browser-native codecs; stereo MP3 transcode fallback otherwise
+  // Skip -movflags +faststart: local Blob URLs seek in RAM and faststart forces a 2nd-pass rewrite at 99%
   const plans = [];
   if (codec === "aac") {
     plans.push({
+      phase: "extracting",
       out: "/preview.m4a",
       mime: "audio/mp4",
-      args: ["-c:a", "copy", "-f", "mp4", "-movflags", "+faststart", "/preview.m4a"],
+      args: ["-fflags", "+genpts", "-c:a", "copy", "-f", "mp4", "/preview.m4a"],
     });
   } else if (codec === "opus") {
     plans.push({
+      phase: "extracting",
+      out: "/preview.ogg",
+      mime: "audio/ogg",
+      args: ["-fflags", "+genpts", "-c:a", "copy", "-f", "ogg", "/preview.ogg"],
+    });
+  } else if (codec === "vorbis") {
+    plans.push({
+      phase: "extracting",
       out: "/preview.ogg",
       mime: "audio/ogg",
       args: ["-c:a", "copy", "-f", "ogg", "/preview.ogg"],
     });
   } else if (codec === "mp3") {
     plans.push({
+      phase: "extracting",
       out: "/preview.mp3",
       mime: "audio/mpeg",
       args: ["-c:a", "copy", "-f", "mp3", "/preview.mp3"],
     });
+  } else if (codec === "flac") {
+    plans.push({
+      phase: "extracting",
+      out: "/preview.flac",
+      mime: "audio/flac",
+      args: ["-c:a", "copy", "-f", "flac", "/preview.flac"],
+    });
   }
   plans.push({
+    phase: "transcoding",
     out: "/preview.mp3",
     mime: "audio/mpeg",
     args: ["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "/preview.mp3"],
@@ -293,21 +314,50 @@ async function handlePreview(id, { track = 0 }) {
   for (const plan of plans) {
     activeLogs = [];
     safeUnlink(plan.out);
-    core.setProgress(({ progress }) => {
-      if (typeof progress === "number" && Number.isFinite(progress)) {
-        const pct = Math.max(0, Math.min(99, Math.round(progress * 100)));
-        self.postMessage({ type: "task-progress", id, pct });
+    let lastPct = -1;
+    self.postMessage({ type: "task-progress", id, pct: 0, phase: plan.phase });
+
+    core.setProgress(({ progress, time }) => {
+      // Compute from time/duration when available — @ffmpeg/core's progress field can jump to >1 on MKV files
+      let ratio = null;
+      if (typeof time === "number" && Number.isFinite(time) && time >= 0 && mountedDuration > 0) {
+        ratio = (time / 1_000_000) / mountedDuration;
+      } else if (typeof progress === "number" && Number.isFinite(progress) && progress >= 0 && progress <= 1.05) {
+        ratio = progress;
+      }
+      if (ratio === null) return;
+      const pct = Math.max(0, Math.min(99, Math.round(ratio * 100)));
+      if (pct !== lastPct) {
+        lastPct = pct;
+        self.postMessage({ type: "task-progress", id, pct, phase: plan.phase });
       }
     });
-    const rc = core.exec(
-      "-v", "error",
-      "-i", mountedPath,
-      "-map", `0:a:${track}`,
-      "-vn",
-      ...plan.args
-    );
-    core.setProgress(() => {});
-    core.reset();
+
+    let rc = -1;
+    try {
+      rc = core.exec(
+        "-v", "error",
+        "-i", mountedPath,
+        "-map", `0:a:${track}`,
+        "-vn", "-sn", "-dn",
+        ...plan.args
+      );
+    } catch (err) {
+      // WASM abort/OOM poisons the Emscripten instance — drop it so next call starts fresh
+      core = null;
+      loadPromise = null;
+      mountedPath = null;
+      mountedTracks = [];
+      mountedDuration = 0;
+      throw new Error(err?.message || "local audio engine ran out of memory");
+    } finally {
+      if (core) {
+        core.setProgress(() => {});
+        try {
+          core.reset();
+        } catch {}
+      }
+    }
 
     if (rc === 0 && core.FS.analyzePath(plan.out).exists) {
       const out = core.FS.readFile(plan.out);

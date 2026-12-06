@@ -272,6 +272,50 @@ input:focus {
   cursor: not-allowed;
 }
 
+.primary-btn.is-locked {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--text-dim);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.btn-hint-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.btn-hint-wrap.has-hint {
+  cursor: not-allowed;
+}
+
+.btn-hint-wrap.has-hint::after {
+  content: attr(data-hint);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  padding: 4px 8px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 30;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.btn-hint-wrap.has-hint:hover::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .secondary-btn {
   background: var(--surface-3);
   color: var(--text);

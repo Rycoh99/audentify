@@ -17,7 +17,13 @@
     mediaDuration: 15,
     mediaVideoCanPlay: false,
     mediaSyncedAudio: false,
+    mediaGeneration: 0,
+    fileProbing: false,
+    fileRecognizing: false,
+    extractingCount: 0,
+    workerNeedsMount: false,
     trackPreviewUrls: new Map(), // trackIdx -> blob URL
+    trackPreviewPromises: new Map(), // trackIdx -> in-flight Promise
     // URL session
     urlSession: null,
     urlStart: 0,
@@ -59,6 +65,7 @@
     fileEndInput: $("file-end-input"),
     usePlayheadBtn: $("use-playhead-btn"),
     fileDurPills: Array.from(document.querySelectorAll("#file-dur-pills .pill")),
+    fileRecognizeWrap: $("file-recognize-wrap"),
     fileRecognizeBtn: $("file-recognize-btn"),
     fileStatus: $("file-status"),
     // URL workspace
@@ -106,6 +113,20 @@
   let workerReqId = 0;
   const workerPending = new Map();
 
+  function resetFfmpegWorker(reason = "audio worker restarted") {
+    const err = new Error(reason);
+    for (const [, entry] of workerPending) {
+      if (entry.timeoutId) clearTimeout(entry.timeoutId);
+      entry.reject(err);
+    }
+    workerPending.clear();
+    if (worker) {
+      worker.terminate();
+      worker = null;
+    }
+    state.workerNeedsMount = Boolean(state.mediaFile);
+  }
+
   function getFfmpegWorker() {
     if (worker) return worker;
     worker = new Worker("/ffmpeg-worker.js");
@@ -118,21 +139,17 @@
       } else if (msg.type === "task-progress") {
         entry.onTaskProgress?.(msg);
       } else if (msg.type === "ok") {
+        if (entry.timeoutId) clearTimeout(entry.timeoutId);
         workerPending.delete(msg.id);
         entry.resolve(msg.result);
       } else if (msg.type === "err") {
+        if (entry.timeoutId) clearTimeout(entry.timeoutId);
         workerPending.delete(msg.id);
         entry.reject(new Error(msg.error || "local audio engine error"));
       }
     };
     worker.onerror = (ev) => {
-      const err = new Error(ev.message || "audio worker crashed");
-      for (const [, entry] of workerPending) {
-        entry.reject(err);
-      }
-      workerPending.clear();
-      worker.terminate();
-      worker = null;
+      resetFfmpegWorker(ev.message || "audio worker crashed");
     };
     return worker;
   }
@@ -141,7 +158,14 @@
     const w = getFfmpegWorker();
     const id = ++workerReqId;
     return new Promise((resolve, reject) => {
-      workerPending.set(id, { resolve, reject, ...callbacks });
+      const entry = { resolve, reject, ...callbacks, timeoutId: null };
+      if (callbacks.timeoutMs > 0) {
+        entry.timeoutId = setTimeout(() => {
+          if (!workerPending.has(id)) return;
+          resetFfmpegWorker("track extraction timed out");
+        }, callbacks.timeoutMs);
+      }
+      workerPending.set(id, entry);
       w.postMessage({ id, cmd, ...payload });
     });
   }
@@ -586,7 +610,23 @@
     els.fileUploadProgress.classList.add("hidden");
   }
 
+  function syncFileRecognizeButton() {
+    const lockedByExtract = state.extractingCount > 0 && !state.fileRecognizing && !state.fileProbing;
+    els.fileRecognizeBtn.disabled = state.fileProbing || state.fileRecognizing || state.extractingCount > 0;
+    els.fileRecognizeBtn.classList.toggle("is-locked", lockedByExtract);
+    if (els.fileRecognizeWrap) {
+      if (lockedByExtract) {
+        els.fileRecognizeWrap.dataset.hint = "waiting for audio track extraction to finish";
+        els.fileRecognizeWrap.classList.add("has-hint");
+      } else {
+        delete els.fileRecognizeWrap.dataset.hint;
+        els.fileRecognizeWrap.classList.remove("has-hint");
+      }
+    }
+  }
+
   function resetMediaPlayers() {
+    state.mediaGeneration += 1;
     els.mediaVideo.pause();
     els.mediaAudio.pause();
     els.mediaVideo.removeAttribute("src");
@@ -600,6 +640,8 @@
     els.fileTimelinePlayhead.classList.remove("visible");
     state.mediaVideoCanPlay = false;
     state.mediaSyncedAudio = false;
+    state.extractingCount = 0;
+    state.trackPreviewPromises.clear();
     if (state.mediaObjectUrl) {
       URL.revokeObjectURL(state.mediaObjectUrl);
       state.mediaObjectUrl = null;
@@ -608,6 +650,7 @@
       URL.revokeObjectURL(url);
     }
     state.trackPreviewUrls.clear();
+    syncFileRecognizeButton();
   }
 
   function getActiveMediaPlayer() {
@@ -658,21 +701,58 @@
     if (state.trackPreviewUrls.has(trackIdx)) {
       return state.trackPreviewUrls.get(trackIdx);
     }
+    if (state.trackPreviewPromises.has(trackIdx)) {
+      return state.trackPreviewPromises.get(trackIdx);
+    }
+    const gen = state.mediaGeneration;
     els.mediaPlayerNote.textContent = `extracting audio track ${trackIdx + 1} locally in browser…`;
     els.mediaPlayerNote.classList.remove("hidden");
 
-    const { buffer, mime } = await callWorker(
-      "preview",
-      { track: trackIdx },
-      {
-        onTaskProgress: ({ pct }) => {
-          els.mediaPlayerNote.textContent = `extracting audio track ${trackIdx + 1} locally… ${pct}%`;
-        },
+    state.extractingCount += 1;
+    syncFileRecognizeButton();
+
+    const p = (async () => {
+      try {
+        if (state.workerNeedsMount && state.mediaFile) {
+          await callWorker("probe", { file: state.mediaFile });
+          state.workerNeedsMount = false;
+        }
+        const { buffer, mime } = await callWorker(
+          "preview",
+          { track: trackIdx },
+          {
+            timeoutMs: 90000,
+            onTaskProgress: ({ pct, phase }) => {
+              if (state.mediaGeneration !== gen || state.mediaTrackIdx !== trackIdx) return;
+              const verb = phase === "transcoding" ? "transcoding" : "extracting";
+              els.mediaPlayerNote.textContent =
+                pct > 0
+                  ? `${verb} audio track ${trackIdx + 1} locally… ${pct}%`
+                  : `${verb} audio track ${trackIdx + 1} locally…`;
+            },
+          }
+        );
+        const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mime || "audio/mpeg" }));
+        if (state.mediaGeneration === gen) {
+          state.trackPreviewUrls.set(trackIdx, blobUrl);
+        } else {
+          URL.revokeObjectURL(blobUrl);
+        }
+        return blobUrl;
+      } catch (err) {
+        state.workerNeedsMount = true;
+        throw err;
+      } finally {
+        if (state.mediaGeneration === gen) {
+          state.trackPreviewPromises.delete(trackIdx);
+          state.extractingCount = Math.max(0, state.extractingCount - 1);
+          syncFileRecognizeButton();
+        }
       }
-    );
-    const blobUrl = URL.createObjectURL(new Blob([buffer], { type: mime || "audio/mpeg" }));
-    state.trackPreviewUrls.set(trackIdx, blobUrl);
-    return blobUrl;
+    })();
+
+    state.trackPreviewPromises.set(trackIdx, p);
+    return p;
   }
 
   async function activateMediaTrack(trackIdx, preserveTime = true) {
@@ -706,7 +786,7 @@
           els.mediaAudio.currentTime = curTime;
           if (wasPlaying) els.mediaAudio.play().catch(() => {});
         } catch (err) {
-          els.mediaPlayerNote.textContent = `track preview unavailable (${err.message}); recognition still uses track ${trackIdx + 1}.`;
+          els.mediaPlayerNote.textContent = `track preview unavailable (${err.message}); recognition still uses track ${trackIdx + 1}`;
           els.mediaPlayerNote.classList.remove("hidden");
         }
       }
@@ -723,13 +803,13 @@
           if (state.mediaTrackIdx !== trackIdx) return;
           els.mediaAudio.src = trackUrl;
           if (hasVideo) {
-            els.mediaPlayerNote.textContent = `playing locally extracted audio track ${trackIdx + 1} (video codec not natively playable in this browser).`;
+            els.mediaPlayerNote.textContent = `playing locally extracted audio track ${trackIdx + 1} (video codec not natively playable in this browser)`;
             els.mediaPlayerNote.classList.remove("hidden");
           } else {
             els.mediaPlayerNote.classList.add("hidden");
           }
         } catch (err) {
-          els.mediaPlayerNote.textContent = `track preview unavailable (${err.message}); recognition still works.`;
+          els.mediaPlayerNote.textContent = `track preview unavailable (${err.message}); recognition still works`;
           els.mediaPlayerNote.classList.remove("hidden");
           return;
         }
@@ -822,7 +902,8 @@
     if (!file) return;
     if (state.mode !== "file") setMode("file");
     clearWorkspaceStatus("file");
-    els.fileRecognizeBtn.disabled = true;
+    state.fileProbing = true;
+    syncFileRecognizeButton();
     showFileProgress(`inspecting ${file.name} locally…`, 15);
     try {
       const info = await callWorker(
@@ -837,24 +918,31 @@
           },
         }
       );
+      state.workerNeedsMount = false;
       hideFileProgress();
       setupMediaPreview(file, info);
-      els.fileRecognizeBtn.disabled = false;
     } catch (err) {
       hideFileProgress();
       renderError(err.message);
-      els.fileRecognizeBtn.disabled = false;
+    } finally {
+      state.fileProbing = false;
+      syncFileRecognizeButton();
     }
   }
 
   async function recognizeCurrentMedia() {
-    if (!state.mediaFile || !state.mediaInfo) return;
+    if (!state.mediaFile || !state.mediaInfo || state.extractingCount > 0) return;
     const file = state.mediaFile;
     const info = state.mediaInfo;
     clearWorkspaceStatus("file");
-    els.fileRecognizeBtn.disabled = true;
+    state.fileRecognizing = true;
+    syncFileRecognizeButton();
     els.fileRecognizeBtn.textContent = "slicing locally…";
     try {
+      if (state.workerNeedsMount) {
+        await callWorker("probe", { file });
+        state.workerNeedsMount = false;
+      }
       const oggBuffer = await callWorker("slice", {
         start: Number(state.mediaStart.toFixed(2)),
         duration: state.mediaDuration,
@@ -888,8 +976,9 @@
     } catch (err) {
       renderError(err.message);
     } finally {
-      els.fileRecognizeBtn.disabled = false;
+      state.fileRecognizing = false;
       els.fileRecognizeBtn.textContent = "recognize selection";
+      syncFileRecognizeButton();
     }
   }
 
