@@ -1,22 +1,24 @@
-"""Recognizer abstraction and Google Sound Search (S3Bidi) implementation."""
+"""Recognizer abstraction and Google Sound Search (S3Bidi) implementation"""
 
 from __future__ import annotations
 
-import gzip
 import struct
 import subprocess
 import tempfile
+import zlib
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+MAX_DECOMPRESSED_FRAME_BYTES = 4 * 1024 * 1024
 
 ENDPOINT = (
     "https://speechs3proto2-pa.googleapis.com/"
     "speech.s3.S3StubbyClientConnectorService/S3Bidi"
 )
 
-# Public Google App (GSA) identifiers required by the S3Bidi endpoint.
-# No OAuth token, Google account, or device ID is required.
+# Public Google App (GSA) identifiers required by the S3Bidi endpoint
+# No OAuth token, Google account, or device ID is required
 DEFAULT_HEADERS = {
     "content-type": "application/grpc",
     "te": "trailers",
@@ -64,13 +66,13 @@ class RecognitionResult:
 
 
 class Recognizer(ABC):
-    """Backend-agnostic music recognizer interface."""
+    """Backend-agnostic music recognizer interface"""
 
     name: str = "base"
 
     @abstractmethod
     def recognize_ogg_opus(self, ogg_bytes: bytes, timeout: int = 30) -> RecognitionResult:
-        """Recognize music from 16 kHz mono Ogg Opus audio bytes."""
+        """Recognize music from 16 kHz mono Ogg Opus audio bytes"""
 
     def recognize_file(
         self,
@@ -185,22 +187,37 @@ def _grpc_frame(payload: bytes) -> bytes:
     return b"\x00" + struct.pack(">I", len(payload)) + payload
 
 
+def _decompress_gzip_capped(data: bytes, max_bytes: int = MAX_DECOMPRESSED_FRAME_BYTES) -> bytes:
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = decompressor.decompress(data, max_bytes + 1)
+    if len(out) > max_bytes:
+        raise ValueError("compressed gRPC frame exceeds size limit")
+    if decompressor.unconsumed_tail:
+        raise ValueError("compressed gRPC frame exceeds size limit")
+    tail = decompressor.flush()
+    if len(out) + len(tail) > max_bytes:
+        raise ValueError("compressed gRPC frame exceeds size limit")
+    return out + tail
+
+
 def _parse_grpc_frames(buf: bytes) -> list[bytes]:
     idx = 0
     frames: list[bytes] = []
     while idx + 5 <= len(buf):
         compressed = buf[idx]
         length = struct.unpack(">I", buf[idx + 1 : idx + 5])[0]
+        if idx + 5 + length > len(buf):
+            break
         body = buf[idx + 5 : idx + 5 + length]
         if compressed == 1:
-            body = gzip.decompress(body)
+            body = _decompress_gzip_capped(body)
         frames.append(body)
         idx += 5 + length
     return frames
 
 
 def build_initial_frame(locale: str = "en-US", country: str = "US") -> bytes:
-    """Build S3Request initial metadata frame for sound-search."""
+    """Build S3Request initial metadata frame for sound-search"""
     audio_info = (
         _pb_fixed32_float(2, 16000.0)
         + _pb_varint(3, 10)  # OGG_OPUS
@@ -305,7 +322,7 @@ def parse_s3_response(resp_bytes: bytes) -> list[TrackMatch]:
 
 
 class GoogleSoundSearchRecognizer(Recognizer):
-    """Calls Google's S3Bidi gRPC endpoint via curl --http2."""
+    """Calls Google's S3Bidi gRPC endpoint via curl --http2"""
 
     name = "google_sound_search"
 
@@ -325,14 +342,9 @@ class GoogleSoundSearchRecognizer(Recognizer):
         if not ogg_bytes:
             return RecognitionResult(matches=[], grpc_status=0, backend=self.name)
 
+        # Stream the audio payload via stdin so user audio stays in RAM and never touches disk
         payload = build_s3_request(ogg_bytes, locale=self.locale, country=self.country)
-        with (
-            tempfile.NamedTemporaryFile(suffix=".req.bin") as req_f,
-            tempfile.NamedTemporaryFile(suffix=".hdr.txt") as hdr_f,
-            tempfile.NamedTemporaryFile(suffix=".resp.bin") as resp_f,
-        ):
-            req_f.write(payload)
-            req_f.flush()
+        with tempfile.NamedTemporaryFile(suffix=".hdr.txt") as hdr_f:
             cmd = [
                 "curl",
                 "-sS",
@@ -343,17 +355,16 @@ class GoogleSoundSearchRecognizer(Recognizer):
                 "POST",
                 "-D",
                 hdr_f.name,
-                "-o",
-                resp_f.name,
                 "--data-binary",
-                f"@{req_f.name}",
+                "@-",
             ]
             for k, v in self.headers.items():
                 cmd += ["-H", f"{k}: {v}"]
             cmd.append(self.endpoint)
-            res = subprocess.run(cmd, capture_output=True, text=True)
+            res = subprocess.run(cmd, input=payload, capture_output=True, timeout=timeout + 5)
             if res.returncode != 0:
-                raise RuntimeError(f"curl failed: {res.stderr.strip()}")
+                err = res.stderr.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(f"curl failed: {err}")
 
             headers_txt = Path(hdr_f.name).read_text(errors="replace")
             grpc_status = -1
@@ -367,7 +378,7 @@ class GoogleSoundSearchRecognizer(Recognizer):
                         pass
                 elif low.startswith("grpc-message:"):
                     grpc_msg = line.split(":", 1)[1].strip()
-            resp_bytes = Path(resp_f.name).read_bytes()
+            resp_bytes = res.stdout
 
         if grpc_status not in (0, -1):
             return RecognitionResult(

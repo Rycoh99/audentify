@@ -1,4 +1,4 @@
-"""Simple per-IP sliding-window rate limiter for public deployments."""
+"""Simple per-IP and global sliding-window rate limiter (RAM only)"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ class RateLimiter:
         self._hits: dict[str, deque[float]] = {}
 
     def allow(self, key: str) -> tuple[bool, int]:
-        """Return (allowed, retry_after_seconds)."""
+        """Return (allowed, retry_after_seconds)"""
         if self.max_requests <= 0:
             return True, 0
         now = time.monotonic()

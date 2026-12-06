@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal standalone CLI for Google Sound Search (S3Bidi) music recognition."""
+"""Minimal standalone CLI for Google Sound Search (S3Bidi) music recognition"""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from audentify.recognizer import GoogleSoundSearchRecognizer
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Recognize a song via Google Sound Search (S3Bidi).")
+    ap = argparse.ArgumentParser(description="Recognize a song via Google Sound Search (S3Bidi)")
     ap.add_argument("audio", type=Path, help="Path to audio file (flac, mp3, wav, ogg, etc.)")
     ap.add_argument("--start", type=float, default=0.0, help="Start offset in seconds (default: 0)")
     ap.add_argument("--duration", type=float, default=15.0, help="Clip duration in seconds (default: 15)")

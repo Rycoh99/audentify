@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the audentify music recognition web server."""
+"""Launch the audentify music recognition web server"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from audentify.server import run_server
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Run the audentify Sound Search web app.")
+    ap = argparse.ArgumentParser(description="Run the audentify Sound Search web app")
     ap.add_argument("--host", default=os.environ.get("AUDENTIFY_HOST", "127.0.0.1"), help="Bind host (default: 127.0.0.1)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("AUDENTIFY_PORT", "8765")), help="Bind port (default: 8765)")
     ap.add_argument("--open", action="store_true", help="Open the app in your default browser")

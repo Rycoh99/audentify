@@ -5,6 +5,8 @@
 
   const state = {
     mode: "file",
+    publicMode: false,
+    urlModeAvailable: true,
     ytDlpAvailable: true,
     // Client-side WASM media session (zero upload)
     mediaFile: null,
@@ -60,6 +62,8 @@
     fileRecognizeBtn: $("file-recognize-btn"),
     fileStatus: $("file-status"),
     // URL workspace
+    urlDisabledNotice: $("url-disabled-notice"),
+    urlControlsBody: $("url-controls-body"),
     urlForm: $("url-form"),
     urlInput: $("url-input"),
     urlProbeBtn: $("url-probe-btn"),
@@ -1156,11 +1160,20 @@
     loadHistory();
     try {
       const health = await (await fetch("/api/health")).json();
+      state.publicMode = Boolean(health.public_mode);
       state.ytDlpAvailable = Boolean(health.yt_dlp);
+      state.urlModeAvailable = health.url_mode !== undefined ? Boolean(health.url_mode) : state.ytDlpAvailable;
     } catch {}
 
-    const urlTab = els.tabs.find((t) => t.dataset.mode === "url");
-    if (urlTab) urlTab.disabled = !state.ytDlpAvailable;
+    if (els.urlDisabledNotice && els.urlControlsBody) {
+      if (state.publicMode) {
+        els.urlDisabledNotice.classList.remove("hidden");
+        els.urlControlsBody.classList.add("hidden");
+      } else if (!state.urlModeAvailable) {
+        const urlTab = els.tabs.find((t) => t.dataset.mode === "url");
+        if (urlTab) urlTab.disabled = true;
+      }
+    }
     setMode("file");
   }
 

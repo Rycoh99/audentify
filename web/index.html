@@ -4,9 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>audentify — sound search</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/vendor/fonts/fonts.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -130,6 +128,15 @@
 
         <!-- URL MODE -->
         <div id="controls-url" class="mode-controls hidden">
+          <div id="url-disabled-notice" class="public-notice hidden">
+            <strong>url mode requires self-hosting</strong>
+            <p>
+              disabled on the public instance to keep the server zero-ffmpeg and zero-yt-dlp — self-host
+              <a href="https://github.com/Rycoh99/audentify" target="_blank" rel="noopener">audentify</a>
+              locally to recognize songs directly from urls
+            </p>
+          </div>
+          <div id="url-controls-body">
           <form id="url-form" class="url-form">
             <input
               id="url-input"
@@ -141,7 +148,7 @@
             <button id="url-probe-btn" type="submit" class="primary-btn">load url</button>
           </form>
           <p class="mode-hint" style="margin-top:8px">
-            timestamps like <code>?t=1m30s</code> are auto-detected. only the selected slice is fetched.
+            timestamps like <code>?t=1m30s</code> are auto-detected, only the selected slice is fetched
           </p>
 
           <div id="url-workspace" class="url-workspace hidden">
@@ -213,6 +220,7 @@
               <audio id="url-preview-audio" class="media-audio" controls></audio>
             </div>
           </div>
+          </div>
         </div>
 
         <!-- RESULT CARD -->
@@ -239,6 +247,21 @@
         </div>
       </aside>
     </main>
+
+    <footer class="site-footer">
+      <div class="footer-block">
+        <span class="footer-label">privacy</span>
+        <p>
+          files never leave your device — only the extracted audio clip is held briefly in RAM to relay to Google Sound Search and is never stored or cached on the server ·
+          IP addresses are kept only in RAM for rate limiting and are never printed or logged ·
+          match history stays in your browser
+        </p>
+      </div>
+      <div class="footer-meta">
+        <span>strictly non-commercial, independent open-source project — not affiliated with Google</span>
+        <a href="https://github.com/Rycoh99/audentify" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </footer>
   </div>
 
   <div id="toast" class="toast hidden"></div>

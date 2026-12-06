@@ -1,1 +1,1 @@
-"""audentify — music recognition powered by Google Sound Search."""
+"""audentify — music recognition powered by Google Sound Search"""

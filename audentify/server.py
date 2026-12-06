@@ -1,7 +1,8 @@
-"""HTTP server for audentify music recognition (WASM-first web app + browser extension API)."""
+"""HTTP server for audentify music recognition (WASM-first web app + browser extension API)"""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import mimetypes
 import os
@@ -24,24 +25,48 @@ WEB_DIR = PROJECT_ROOT / "web"
 
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("font/woff2", ".woff2")
 
-TRUST_PROXY = os.environ.get("AUDENTIFY_TRUST_PROXY", "0") in ("1", "true", "yes")
+PUBLIC_MODE = os.environ.get("AUDENTIFY_PUBLIC_MODE", "0").strip().lower() in ("1", "true", "yes")
+TRUST_PROXY_MODE = os.environ.get("AUDENTIFY_TRUST_PROXY", "auto").strip().lower()
 CORS_ORIGIN = os.environ.get("AUDENTIFY_CORS_ORIGIN", "*")
-RATE_LIMIT_RPM = int(os.environ.get("AUDENTIFY_RATE_LIMIT_RPM", "30"))
+RATE_LIMIT_RPM = int(os.environ.get("AUDENTIFY_RATE_LIMIT_RPM", "20" if PUBLIC_MODE else "30"))
+GLOBAL_RATE_LIMIT_RPM = int(os.environ.get("AUDENTIFY_GLOBAL_RATE_LIMIT_RPM", "120" if PUBLIC_MODE else "0"))
 MAX_CONCURRENT_JOBS = max(1, int(os.environ.get("AUDENTIFY_MAX_CONCURRENT", "6")))
+SOCKET_TIMEOUT_S = 15.0
 
-# Client-side ffmpeg.wasm sends ~40-120 KB Ogg Opus clips; 1 MB cap is generous and safe.
-OPUS_MAX_BYTES = 1 * 1024 * 1024
-# Direct clip upload fallback (e.g. browser extension sending WebM/Opus).
+# Client-side ffmpeg.wasm sends ~40-120 KB Ogg Opus clips; tighter cap in public mode
+OPUS_MAX_BYTES = (256 * 1024) if PUBLIC_MODE else (1 * 1024 * 1024)
+# Direct clip upload fallback (self-hosted only)
 DIRECT_RECOGNIZE_MAX_BYTES = 15 * 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 
 
+def _is_trusted_proxy_peer(peer_ip: str) -> bool:
+    if TRUST_PROXY_MODE in ("1", "true", "yes"):
+        return True
+    if TRUST_PROXY_MODE in ("0", "false", "no"):
+        return False
+    # auto: trust forwarded headers only when the TCP peer is loopback or private (reverse proxy / cloudflared / docker bridge)
+    try:
+        addr = ipaddress.ip_address(peer_ip)
+        return addr.is_loopback or addr.is_private
+    except ValueError:
+        return False
+
+
+class AudentifyHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class AppContext:
-    def __init__(self, recognizer: Recognizer) -> None:
+    def __init__(self, recognizer: Recognizer, public_mode: bool | None = None) -> None:
         self.recognizer = recognizer
+        self.public_mode = PUBLIC_MODE if public_mode is None else public_mode
         self.urls = UrlMediaStore()
         self.rate_limiter = RateLimiter(max_requests=RATE_LIMIT_RPM, window_seconds=60.0)
+        self.global_rate_limiter = RateLimiter(max_requests=GLOBAL_RATE_LIMIT_RPM, window_seconds=60.0)
         self.job_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_JOBS)
         self._stop_reaper = threading.Event()
         self._reaper = threading.Thread(target=self._reap_loop, daemon=True)
@@ -61,19 +86,33 @@ class AppContext:
 def _make_handler(ctx: AppContext):
     class AudentifyHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = SOCKET_TIMEOUT_S
+
+        def setup(self) -> None:
+            self.request.settimeout(SOCKET_TIMEOUT_S)
+            super().setup()
 
         def log_message(self, fmt: str, *args) -> None:
-            print(f"[audentify] {self._client_ip()} {fmt % args}", flush=True)
+            # Never print or log client IP addresses (kept in RAM only for rate limiting)
+            print(f"[audentify] {fmt % args}", flush=True)
 
         def _client_ip(self) -> str:
-            if TRUST_PROXY:
-                xff = self.headers.get("X-Forwarded-For", "")
-                if xff:
-                    return xff.split(",")[0].strip()
-                xri = self.headers.get("X-Real-IP", "")
+            peer_ip = self.client_address[0] if self.client_address else "unknown"
+            if _is_trusted_proxy_peer(peer_ip):
+                # Auto-detect Cloudflare requests via CF-Ray + CF-Connecting-IP
+                cf_ip = self.headers.get("CF-Connecting-IP", "").strip()
+                if cf_ip and self.headers.get("CF-Ray"):
+                    return cf_ip
+                xri = self.headers.get("X-Real-IP", "").strip()
                 if xri:
-                    return xri.strip()
-            return self.client_address[0] if self.client_address else "unknown"
+                    return xri
+                xff = self.headers.get("X-Forwarded-For", "").strip()
+                if xff:
+                    # Rightmost hop added by our trusted proxy cannot be spoofed by the client
+                    parts = [p.strip() for p in xff.split(",") if p.strip()]
+                    if parts:
+                        return parts[-1]
+            return peer_ip
 
         def _send_cors_headers(self) -> None:
             if not CORS_ORIGIN:
@@ -83,7 +122,10 @@ def _make_handler(ctx: AppContext):
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
         def _check_rate_limit(self) -> bool:
+            # Check per-IP first so one abusive IP cannot burn the global quota for other users
             allowed, retry_after = ctx.rate_limiter.allow(self._client_ip())
+            if allowed:
+                allowed, retry_after = ctx.global_rate_limiter.allow("__global__")
             if not allowed:
                 self.close_connection = True
                 body = json.dumps({"error": f"rate limit exceeded — try again in {retry_after}s"}).encode("utf-8")
@@ -148,9 +190,16 @@ def _make_handler(ctx: AppContext):
             if rel_path in ("", "/"):
                 rel_path = "index.html"
             rel_path = rel_path.lstrip("/")
+            if "\x00" in rel_path:
+                self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                return
             web_root = WEB_DIR.resolve()
-            target = (WEB_DIR / rel_path).resolve()
-            if not str(target).startswith(str(web_root)) or not target.is_file():
+            try:
+                target = (WEB_DIR / rel_path).resolve()
+            except OSError:
+                self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                return
+            if not target.is_relative_to(web_root) or not target.is_file():
                 self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
 
@@ -208,11 +257,14 @@ def _make_handler(ctx: AppContext):
             qs = parse_qs(parsed.query)
 
             if path == "/api/health":
+                url_enabled = (not ctx.public_mode) and yt_dlp_available()
                 self._send_json(
                     {
                         "ok": True,
                         "backend": ctx.recognizer.name,
-                        "yt_dlp": yt_dlp_available(),
+                        "public_mode": ctx.public_mode,
+                        "url_mode": url_enabled,
+                        "yt_dlp": url_enabled,
                         "client_wasm": True,
                     }
                 )
@@ -220,6 +272,12 @@ def _make_handler(ctx: AppContext):
 
             m_url_prev = re.fullmatch(r"/api/url/([a-zA-Z0-9]+)/preview", path)
             if m_url_prev:
+                if ctx.public_mode:
+                    self._send_json(
+                        {"error": "url mode is disabled on the public instance — self-host audentify to use it"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
                 if not self._check_rate_limit():
                     return
                 url_id = m_url_prev.group(1)
@@ -250,22 +308,41 @@ def _make_handler(ctx: AppContext):
                 return
 
             if path == "/api/recognize":
+                if ctx.public_mode:
+                    self._send_json(
+                        {"error": "endpoint disabled in public mode — send pre-encoded Ogg Opus to /api/recognize-opus"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
                 self._handle_recognize(qs)
                 return
 
             if path == "/api/url/probe":
+                if ctx.public_mode:
+                    self._send_json(
+                        {"error": "url mode is disabled on the public instance — self-host audentify to use it"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
                 self._handle_url_probe()
                 return
 
             m_url_rec = re.fullmatch(r"/api/url/([a-zA-Z0-9]+)/recognize", path)
             if m_url_rec:
+                if ctx.public_mode:
+                    self._send_json(
+                        {"error": "url mode is disabled on the public instance — self-host audentify to use it"},
+                        HTTPStatus.FORBIDDEN,
+                    )
+                    return
                 self._handle_url_recognize(m_url_rec.group(1))
                 return
 
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
         def _handle_recognize_opus(self) -> None:
-            """Zero-ffmpeg, zero-disk relay: accepts pre-encoded 16 kHz mono Ogg Opus from client WASM."""
+            """Zero-ffmpeg, zero-disk relay accepting pre-encoded 16 kHz mono Ogg Opus from client WASM or extensions"""
+            max_bytes = (256 * 1024) if ctx.public_mode else OPUS_MAX_BYTES
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
@@ -274,8 +351,9 @@ def _make_handler(ctx: AppContext):
             if length <= 0:
                 self._send_json({"error": "empty audio body"}, HTTPStatus.BAD_REQUEST)
                 return
-            if length > OPUS_MAX_BYTES:
-                self._send_json({"error": "opus clip too large (max 1 mb)"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            if length > max_bytes:
+                limit_label = f"{max_bytes // 1024} kb" if max_bytes < 1024 * 1024 else f"{max_bytes // (1024 * 1024)} mb"
+                self._send_json({"error": f"opus clip too large (max {limit_label})"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
                 return
 
             ogg_bytes = self.rfile.read(length)
@@ -293,7 +371,11 @@ def _make_handler(ctx: AppContext):
                 payload["payload_bytes"] = len(ogg_bytes)
                 self._send_json(payload)
             except Exception as exc:
-                self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                if ctx.public_mode:
+                    print(f"[audentify] recognize-opus error: {type(exc).__name__}", flush=True)
+                    self._send_json({"error": "recognition failed — please try again"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                else:
+                    self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
         def _handle_recognize(self, qs: dict[str, list[str]]) -> None:
             """General audio clip recognition endpoint (for browser extensions sending WebM/etc.)."""
@@ -393,8 +475,9 @@ def _make_handler(ctx: AppContext):
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:
     recognizer = GoogleSoundSearchRecognizer()
     ctx = AppContext(recognizer=recognizer)
-    httpd = ThreadingHTTPServer((host, port), _make_handler(ctx))
-    print(f"audentify listening at http://{host}:{port}", flush=True)
+    httpd = AudentifyHTTPServer((host, port), _make_handler(ctx))
+    mode_tag = " (public mode)" if ctx.public_mode else ""
+    print(f"audentify listening at http://{host}:{port}{mode_tag}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

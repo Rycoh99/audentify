@@ -1,0 +1,10 @@
+.git
+.gitignore
+.balena
+captures
+data
+tools
+__pycache__
+*.pyc
+README.md
+recognize.py

@@ -1,4 +1,4 @@
-"""Minimal ffmpeg Ogg Opus transcoding helpers (for CLI, URL mode, and /api/recognize)."""
+"""Minimal ffmpeg Ogg Opus transcoding helpers (for CLI, URL mode, and /api/recognize)"""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def encode_bytes_to_ogg_opus(
     duration: float = 15.0,
     audio_track: int | None = None,
 ) -> bytes:
-    """Transcode arbitrary audio bytes (webm, ogg, wav, mp3, flac, etc.) to 16 kHz mono Ogg Opus."""
+    """Transcode arbitrary audio bytes (webm, ogg, wav, mp3, flac, etc.) to 16 kHz mono Ogg Opus"""
     if not audio_bytes:
         raise ValueError("empty audio payload")
     with tempfile.NamedTemporaryFile(suffix=".audio") as tmp:
