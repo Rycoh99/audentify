@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "audentify",
   "version": "0.1.0",
-  "description": "Identify music playing in any browser tab via Google Sound Search — zero uploads, zero WASM.",
+  "description": "Identify music playing in any browser tab via Google Sound Search — local Opus encoding, zero WASM.",
   "browser_specific_settings": {
     "gecko": {
       "id": "audentify@rycoh.net",

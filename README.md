@@ -2,7 +2,7 @@
 
 > music recognition web app and CLI powered by Google Sound Search
 
-> try the public instance at [audentify.rycoh.net](https://audentify.rycoh.net) *(file / video mode — 100% client-side, zero uploads)*
+> try the public instance at [audentify.rycoh.net](https://audentify.rycoh.net) *(file / video mode — files stay on-device, only the extracted audio clip is relayed to Google)*
 
 ## why
 
@@ -11,7 +11,7 @@
 
 ## features
 
-* **file / video mode (100% client-side):** drop any local audio or video file, scrub to the region you want, pick an audio track, and extract a short 16 kHz mono Ogg Opus clip directly in the browser via `ffmpeg.wasm` (`WORKERFS` — zero file uploads, no file-size cap)
+* **file / video mode (local slicing):** drop any local audio or video file, scrub to the region you want, pick an audio track, and extract a short 16 kHz mono Ogg Opus clip directly in the browser via `ffmpeg.wasm` (`WORKERFS` — original file stays local, only the extracted clip is relayed, no file-size cap)
 * **browser extensions (`extension/chromium/`, `extension/firefox/`):** one-click tab audio recognition using native WebCodecs `AudioEncoder` + pure-JS Ogg Opus muxing (zero WASM, works directly against `audentify.rycoh.net` or a self-hosted server)
 * **url mode (self-hosted):** paste a YouTube, SoundCloud, TikTok, Instagram, Twitch, or media URL (`?t=` timestamps auto-detected) to probe and recognize just the selected slice via `yt-dlp` + `ffmpeg`
 * **cli & api:** standalone CLI (`recognize.py`) and a zero-ffmpeg `/api/recognize-opus` relay endpoint that works on the public instance too, with open CORS

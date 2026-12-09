@@ -25,7 +25,8 @@
 <body>
   <div id="drop-overlay" class="drop-overlay hidden">
     <div class="drop-overlay-box">
-      <div id="drop-overlay-sub" class="drop-title">drop any audio/video file — zero file uploads</div>
+      <div class="drop-title">drop any audio/video file</div>
+      <div id="drop-overlay-sub" class="drop-sub">files stay on your device — only the extracted audio clip you choose is relayed to Google Sound Search</div>
     </div>
   </div>
 
@@ -57,9 +58,12 @@
           <div id="file-dropzone" class="file-dropzone">
             <div class="dropzone-text">
               <strong id="file-name-label">select audio or video file</strong>
-              <span id="file-dropzone-sub">click or drag &amp; drop any audio/video file — zero file uploads</span>
+              <span id="file-dropzone-sub">click or drag &amp; drop any audio/video file</span>
             </div>
           </div>
+          <p id="file-privacy-hint" class="mode-hint" style="margin-top:10px">
+            files stay on your device — only the extracted audio clip you choose is relayed to Google Sound Search
+          </p>
 
           <div id="file-upload-progress" class="upload-progress hidden">
             <div class="upload-progress-head">

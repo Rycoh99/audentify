@@ -457,6 +457,10 @@ input:focus {
   color: var(--text-muted);
 }
 
+#file-dropzone.hidden + #file-privacy-hint {
+  display: none;
+}
+
 .upload-progress {
   margin-top: 14px;
   padding: 14px 16px;
