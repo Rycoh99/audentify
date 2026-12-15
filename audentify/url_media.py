@@ -17,7 +17,7 @@ import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from .audio import encode_file_to_ogg_opus
 
@@ -97,6 +97,56 @@ def _looks_like_obfuscated_ip(host: str) -> bool:
     if not labels or len(labels) > 4:
         return False
     return all(_NUMERIC_LABEL_RE.match(lbl) for lbl in labels)
+
+
+_TRACKING_PARAMS = frozenset(
+    {
+        "fbclid",
+        "gclid",
+        "dclid",
+        "msclkid",
+        "mc_cid",
+        "mc_eid",
+        "si",
+        "igsh",
+        "igshid",
+        "is_from_webapp",
+        "sender_device",
+        "sender_web_id",
+        "ref_src",
+        "ref_url",
+        "share_id",
+        "feature",
+        "pp",
+        "ab_channel",
+    }
+)
+_YOUTUBE_KEEP_PARAMS = frozenset({"v", "t", "start", "time_continue"})
+
+
+def clean_media_url(raw_url: str) -> str:
+    """Strip tracking and YouTube playlist params while preserving video IDs and timestamp params."""
+    url = raw_url.strip()
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    qsl = parse_qsl(parsed.query, keep_blank_values=False)
+
+    if host in ("youtu.be", "youtube.com", "music.youtube.com"):
+        is_watch = host != "youtu.be" and parsed.path == "/watch"
+        kept = [
+            (k, v)
+            for k, v in qsl
+            if (k in _YOUTUBE_KEEP_PARAMS and (k != "v" or is_watch))
+        ]
+    else:
+        kept = [
+            (k, v)
+            for k, v in qsl
+            if not (k.lower().startswith("utm_") or k.lower() in _TRACKING_PARAMS)
+        ]
+
+    new_query = urlencode(kept, doseq=True)
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_query, parsed.fragment))
 
 
 def validate_public_url(raw_url: str, *, resolve_dns: bool = True) -> str:
@@ -407,6 +457,7 @@ class UrlMediaStore:
             raise RuntimeError("yt-dlp and ffmpeg are required for url mode.")
 
         url = validate_public_url(raw_url, resolve_dns=True)
+        url = clean_media_url(url)
         self.cleanup_expired()
 
         with ExitStack() as stack:

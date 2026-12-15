@@ -308,9 +308,45 @@
     return null;
   }
 
+  const TRACKING_QUERY_PARAMS = new Set([
+    "fbclid", "gclid", "dclid", "msclkid", "mc_cid", "mc_eid",
+    "si", "igsh", "igshid", "is_from_webapp", "sender_device",
+    "sender_web_id", "ref_src", "ref_url", "share_id", "feature", "pp", "ab_channel",
+  ]);
+  const YOUTUBE_KEEP_PARAMS = new Set(["v", "t", "start", "time_continue"]);
+
+  function cleanMediaUrl(rawUrl) {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return "";
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol !== "http:" && u.protocol !== "https:") return trimmed;
+      const host = u.hostname.replace(/^www\.|^m\./, "").toLowerCase();
+      const next = new URLSearchParams();
+      if (host === "youtu.be" || host === "youtube.com" || host === "music.youtube.com") {
+        const isWatch = host !== "youtu.be" && u.pathname === "/watch";
+        for (const [k, v] of u.searchParams.entries()) {
+          if (YOUTUBE_KEEP_PARAMS.has(k) && (k !== "v" || isWatch)) {
+            next.append(k, v);
+          }
+        }
+      } else {
+        for (const [k, v] of u.searchParams.entries()) {
+          const kl = k.toLowerCase();
+          if (kl.startsWith("utm_") || TRACKING_QUERY_PARAMS.has(kl)) continue;
+          next.append(k, v);
+        }
+      }
+      u.search = next.toString() ? `?${next.toString()}` : "";
+      return u.href;
+    } catch {
+      return trimmed;
+    }
+  }
+
   function canonicalUrlKey(rawUrl) {
     try {
-      const u = new URL(String(rawUrl || "").trim());
+      const u = new URL(cleanMediaUrl(rawUrl));
       const host = u.hostname.replace(/^www\.|^m\./, "").toLowerCase();
       if (host === "youtu.be") {
         const id = u.pathname.replace(/^\/+/, "").split("/")[0];
@@ -1689,8 +1725,11 @@
   }
 
   async function probeUrl(rawUrl) {
-    const url = rawUrl.trim();
+    const url = cleanMediaUrl(rawUrl);
     if (!url) return;
+    if (els.urlInput && els.urlInput.value.trim() !== url) {
+      els.urlInput.value = url;
+    }
     if (applySameUrlTimestamp(url, { showFeedback: true })) {
       return;
     }
