@@ -315,6 +315,28 @@ def _validate_ytdlp_proxy(raw_proxy: str) -> str:
     return cleaned
 
 
+def _classify_public_ytdlp_error(raw_msg: str) -> str | None:
+    """Map known yt-dlp platform errors to clean, safe user-facing messages (never reflects raw stderr)."""
+    low = (raw_msg or "").lower()
+    if "no suitable extractor found" in low:
+        return "unsupported site url on the public instance"
+    if any(k in low for k in ("private video", "video is private", "private account", "members-only", "subscribers only")):
+        return "this media is private or members-only"
+    if any(k in low for k in ("not be comfortable", "log in", "login", "sign in", "confirm your age", "age-restricted", "age restricted")):
+        return "this media requires login or age verification on the source platform"
+    if any(k in low for k in ("available in your country", "blocked it in your country", "geo-restricted", "geo restricted", "not available in this country")):
+        return "this media is geo-blocked in the server's region"
+    if any(k in low for k in ("drm", "widevine")):
+        return "this media is DRM-protected and cannot be fetched"
+    if any(k in low for k in ("live event", "premieres in", "this live stream")):
+        return "live streams and upcoming premieres are not supported"
+    if any(k in low for k in ("too many requests", "http error 429", "rate-limit", "rate limit")):
+        return "source platform rate-limited the request — try again later"
+    if any(k in low for k in ("video unavailable", "has been removed", "no longer available", "does not exist", "http error 404", "been deleted")):
+        return "this media is unavailable or has been removed"
+    return None
+
+
 def _ytdlp_hardened_args(
     stack: ExitStack,
     *,
@@ -528,8 +550,10 @@ class UrlMediaStore:
         if res.returncode != 0:
             err = (res.stderr or res.stdout or "").strip().splitlines()
             msg = err[-1] if err else "yt-dlp failed to inspect url"
-            if self.public_mode and "No suitable extractor found" in msg:
-                raise ValueError("unsupported site url on the public instance")
+            if self.public_mode:
+                friendly = _classify_public_ytdlp_error(msg)
+                if friendly:
+                    raise ValueError(friendly)
             raise RuntimeError(msg)
 
         data = json.loads(res.stdout)
@@ -781,7 +805,12 @@ class UrlMediaStore:
             files = [p for p in tmp_path.iterdir() if p.is_file() and not p.name.endswith(".part")]
             if res.returncode != 0 or not files:
                 err = (res.stderr or res.stdout or "").strip().splitlines()
-                raise RuntimeError(err[-1] if err else "failed to download audio section from url.")
+                msg = err[-1] if err else "failed to download audio section from url."
+                if self.public_mode:
+                    friendly = _classify_public_ytdlp_error(msg)
+                    if friendly:
+                        raise ValueError(friendly)
+                raise RuntimeError(msg)
 
             downloaded = files[0]
             if channels == 1 and sample_rate == 16000 and bitrate == "32k":
