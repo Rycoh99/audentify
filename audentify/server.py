@@ -43,22 +43,22 @@ CORS_ORIGIN = os.environ.get("AUDENTIFY_CORS_ORIGIN", "*")
 RATE_LIMIT_RPM = int(os.environ.get("AUDENTIFY_RATE_LIMIT_RPM", "20" if PUBLIC_MODE else "30"))
 URL_RATE_LIMIT_RPM = int(os.environ.get("AUDENTIFY_URL_RATE_LIMIT_RPM", "6" if PUBLIC_MODE else "20"))
 GLOBAL_RATE_LIMIT_RPM = int(os.environ.get("AUDENTIFY_GLOBAL_RATE_LIMIT_RPM", "120" if PUBLIC_MODE else "0"))
-MAX_CONCURRENT_JOBS = max(1, int(os.environ.get("AUDENTIFY_MAX_CONCURRENT", "6")))
-MAX_CONNECTIONS = max(8, int(os.environ.get("AUDENTIFY_MAX_CONNECTIONS", "64")))
-JOB_QUEUE_TIMEOUT_S = 15.0
-DEEP_MAX_PROBES = int(os.environ.get("AUDENTIFY_DEEP_MAX_PROBES", "16" if PUBLIC_MODE else "32"))
-DEEP_EXTENDED_PROBES = int(os.environ.get("AUDENTIFY_DEEP_EXTENDED_PROBES", "8" if PUBLIC_MODE else "16"))
-DEEP_COOLDOWN_S = float(os.environ.get("AUDENTIFY_DEEP_COOLDOWN_S", "60" if PUBLIC_MODE else "0"))
 PARALLEL_DEEP_SEARCH = (
     os.environ.get("PARALLEL_DEEP_SEARCH")
     or os.environ.get("AUDENTIFY_PARALLEL_DEEP_SEARCH")
     or "0"
 ).strip().lower() in ("1", "true", "yes", "on")
 DEEP_CONCURRENCY = (
-    max(1, min(6, int(os.environ.get("AUDENTIFY_DEEP_CONCURRENCY", "3"))))
+    max(1, min(8, int(os.environ.get("AUDENTIFY_DEEP_CONCURRENCY", "3"))))
     if PARALLEL_DEEP_SEARCH
     else 1
 )
+MAX_CONCURRENT_JOBS = max(DEEP_CONCURRENCY, int(os.environ.get("AUDENTIFY_MAX_CONCURRENT", "6")))
+MAX_CONNECTIONS = max(8, int(os.environ.get("AUDENTIFY_MAX_CONNECTIONS", "64")))
+JOB_QUEUE_TIMEOUT_S = 15.0
+DEEP_MAX_PROBES = int(os.environ.get("AUDENTIFY_DEEP_MAX_PROBES", "16" if PUBLIC_MODE else "32"))
+DEEP_EXTENDED_PROBES = int(os.environ.get("AUDENTIFY_DEEP_EXTENDED_PROBES", "8" if PUBLIC_MODE else "16"))
+DEEP_COOLDOWN_S = float(os.environ.get("AUDENTIFY_DEEP_COOLDOWN_S", "60" if PUBLIC_MODE else "0"))
 SOCKET_TIMEOUT_S = 15.0
 
 # Client-side ffmpeg.wasm sends ~40-120 KB Ogg Opus clips; tighter cap in public mode

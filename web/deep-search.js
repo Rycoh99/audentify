@@ -920,6 +920,15 @@
     return overlap / minDur >= 0.78;
   }
 
+  function chunkRates(rates, size) {
+    const step = Math.max(1, size);
+    const out = [];
+    for (let i = 0; i < rates.length; i += step) {
+      out.push(rates.slice(i, i + step));
+    }
+    return out;
+  }
+
   /**
    * Create a reusable Deep Search engine session bound to a decoded 16 kHz mono PCM buffer.
    * Supports running Stage 0-2 (`runBaseSearch`) and then optionally Stage 3 (`runExtendedSearch`)
@@ -1329,18 +1338,16 @@
         label: "stage 1 · cleanest window + safe EQ",
       });
 
-      await runBatch(stage1Specs, { signal, onProgress, maxInFlight: Math.min(2, concurrency), stopOnConfirmed: true });
+      await runBatch(stage1Specs, { signal, onProgress, maxInFlight: concurrency, stopOnConfirmed: true });
 
       if (tracker.hasConfirmed(false)) {
         return buildSummary();
       }
 
-      // ── Stage 2: Outward coupled varispeed sweep (waves of 3) + auto-zoom + verify ──
+      // ── Stage 2: Outward coupled varispeed sweep (waves scaled to concurrency) + auto-zoom + verify ──
       currentStage = 2;
-      const waves = [
-        [1.04, 0.96, 1.08],
-        [0.92, 1.12, 0.88],
-      ];
+      const waveSize = Math.max(3, concurrency);
+      const waves = chunkRates([1.04, 0.96, 1.08, 0.92, 1.12, 0.88], waveSize);
 
       for (const wave of waves) {
         checkAborted(signal);
@@ -1380,7 +1387,7 @@
           safeEq: false,
           label: `stage 2 · varispeed ${r.toFixed(2)}x (${wActive.label})`,
         }));
-        const results = await runBatch(activeSpecs, { signal, onProgress, maxInFlight: Math.min(2, concurrency) });
+        const results = await runBatch(activeSpecs, { signal, onProgress, maxInFlight: concurrency });
         const hits = results
           .filter((r) => r.result?.matched && r.result.matches?.length > 0)
           .sort((a, b) => (b.result.matches[0]?.score ?? -99) - (a.result.matches[0]?.score ?? -99));
@@ -1404,11 +1411,8 @@
       currentStage = 3;
       emitProgress(onProgress, { statusText: "stage 3 · starting extended search" });
 
-      // Wave 1 & 2: Extreme varispeed (33/45 RPM + slowed/nightcore) ordered for maximum coverage
-      const extremeWaves = [
-        [0.80, 1.20, 0.74],
-        [0.84, 1.35, 1.25],
-      ];
+      // Extreme varispeed (33/45 RPM + slowed/nightcore) ordered for maximum coverage
+      const extremeWaves = chunkRates([0.80, 1.20, 0.74, 0.84, 1.35, 1.25], Math.max(3, concurrency));
 
       for (const wave of extremeWaves) {
         checkAborted(signal);
