@@ -8,6 +8,10 @@ import json
 import sys
 from pathlib import Path
 
+from audentify.env import load_dotenv
+
+load_dotenv()
+
 from audentify.recognizer import GoogleSoundSearchRecognizer
 
 

@@ -13,7 +13,7 @@ def encode_file_to_ogg_opus(
     duration: float = 15.0,
     audio_track: int | None = None,
 ) -> bytes:
-    cmd = ["ffmpeg", "-v", "error"]
+    cmd = ["ffmpeg", "-v", "error", "-protocol_whitelist", "file,pipe"]
     if start > 0:
         cmd += ["-ss", str(start)]
     cmd += ["-i", str(audio_path)]

@@ -258,6 +258,110 @@ async function handleSlice(id, { start = 0, duration = 15, track = 0 }) {
   return copy;
 }
 
+async function handleDecodePcm(id, { start = 0, duration = 120, track = 0, sampleRate = 16000 }) {
+  if (!core || !mountedPath) {
+    throw new Error("no media file loaded.");
+  }
+  const sr = Math.max(8000, Math.min(48000, Number(sampleRate) || 16000));
+  const safeStart = Math.max(0, Number(start) || 0);
+  // Hard RAM guard: <= 180s mono f32le at 16 kHz is <= 11.5 MB
+  const safeDur = Math.max(1, Math.min(180, Number(duration) || 120));
+
+  activeLogs = [];
+  safeUnlink("/pcm.f32");
+
+  const args = ["-v", "error"];
+  if (safeStart > 0) args.push("-ss", String(safeStart));
+  args.push(
+    "-i", mountedPath,
+    "-t", String(safeDur),
+    "-map", `0:a:${track}`,
+    "-vn", "-sn", "-dn",
+    "-ac", "1",
+    "-ar", String(sr),
+    "-f", "f32le",
+    "/pcm.f32"
+  );
+
+  const rc = core.exec(...args);
+  core.reset();
+
+  if (rc !== 0 || !core.FS.analyzePath("/pcm.f32").exists) {
+    const errText = activeLogs.slice(-4).join(" ").trim() || `local pcm decode failed (code ${rc})`;
+    safeUnlink("/pcm.f32");
+    throw new Error(errText);
+  }
+
+  const raw = core.FS.readFile("/pcm.f32");
+  safeUnlink("/pcm.f32");
+  const alignedLen = raw.byteLength - (raw.byteLength % 4);
+  if (alignedLen < 4) {
+    throw new Error("decoded audio slice is empty.");
+  }
+  const copy = new Uint8Array(alignedLen);
+  copy.set(raw.subarray(0, alignedLen));
+  const actualDuration = (alignedLen / 4) / sr;
+  return {
+    buffer: copy.buffer,
+    sampleRate: sr,
+    start: safeStart,
+    duration: actualDuration,
+  };
+}
+
+async function handleEncodePcm(id, { pcmBuffer, sampleRate = 16000, af = "" }) {
+  await loadCore((p) => self.postMessage({ type: "wasm-progress", id, ...p }));
+  if (!pcmBuffer || pcmBuffer.byteLength < 64) {
+    throw new Error("empty pcm buffer for opus encode.");
+  }
+  const sr = Math.max(8000, Math.min(48000, Number(sampleRate) || 16000));
+  activeLogs = [];
+  safeUnlink("/in.f32");
+  safeUnlink("/out.ogg");
+
+  core.FS.writeFile("/in.f32", new Uint8Array(pcmBuffer));
+
+  const args = [
+    "-v", "error",
+    "-f", "f32le",
+    "-ar", String(sr),
+    "-ac", "1",
+    "-i", "/in.f32",
+  ];
+  if (typeof af === "string" && af.trim()) {
+    args.push("-af", af.trim());
+  }
+  args.push(
+    "-ac", "1",
+    "-ar", "16000",
+    "-c:a", "libopus",
+    "-b:a", "32k",
+    "-application", "audio",
+    "-f", "ogg",
+    "/out.ogg"
+  );
+
+  let rc = -1;
+  try {
+    rc = core.exec(...args);
+  } finally {
+    safeUnlink("/in.f32");
+    core.reset();
+  }
+
+  if (rc !== 0 || !core.FS.analyzePath("/out.ogg").exists) {
+    const errText = activeLogs.slice(-4).join(" ").trim() || `local opus encode failed (code ${rc})`;
+    safeUnlink("/out.ogg");
+    throw new Error(errText);
+  }
+
+  const out = core.FS.readFile("/out.ogg");
+  safeUnlink("/out.ogg");
+  const copy = new Uint8Array(out.byteLength);
+  copy.set(out);
+  return copy;
+}
+
 async function handlePreview(id, { track = 0 }) {
   if (!core || !mountedPath) {
     throw new Error("no media file loaded");
@@ -389,6 +493,12 @@ self.onmessage = (ev) => {
         self.postMessage({ type: "ok", id, result: info });
       } else if (cmd === "slice") {
         const bytes = await handleSlice(id, msg);
+        self.postMessage({ type: "ok", id, result: bytes.buffer }, [bytes.buffer]);
+      } else if (cmd === "decode-pcm") {
+        const decoded = await handleDecodePcm(id, msg);
+        self.postMessage({ type: "ok", id, result: decoded }, [decoded.buffer]);
+      } else if (cmd === "encode-pcm") {
+        const bytes = await handleEncodePcm(id, msg);
         self.postMessage({ type: "ok", id, result: bytes.buffer }, [bytes.buffer]);
       } else if (cmd === "preview") {
         const { bytes, mime } = await handlePreview(id, msg);

@@ -86,6 +86,15 @@
       .replace(/"/g, "&quot;");
   }
 
+  function safeHttpUrl(raw) {
+    if (typeof raw !== "string") return null;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") return parsed.href;
+    } catch {}
+    return null;
+  }
+
   function formatSec(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
     const m = Math.floor(s / 60);
@@ -243,10 +252,11 @@
     const top = matches[0];
     const fullLabel = top.artist ? `${top.artist} - ${top.title}` : top.title;
     const query = encodeURIComponent(`${top.artist || ""} ${top.title || ""}`.trim());
-    const ytDirect = Boolean(top.youtube_id || top.youtube_url);
+    const safeYtUrl = safeHttpUrl(top.youtube_url);
+    const ytDirect = Boolean(top.youtube_id || safeYtUrl);
     const ytHref = top.youtube_id
       ? `https://youtu.be/${encodeURIComponent(top.youtube_id)}`
-      : top.youtube_url || `https://www.youtube.com/results?search_query=${query}`;
+      : safeYtUrl || `https://www.youtube.com/results?search_query=${query}`;
     const directYtHtml = ytDirect
       ? `<a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`
       : "";
@@ -256,8 +266,9 @@
     const spHref = `https://open.spotify.com/search/${query}`;
     const scHref = `https://soundcloud.com/search?q=${query}`;
 
-    const coverHtml = top.thumbnail_url
-      ? `<img class="cover-art" src="${esc(top.thumbnail_url)}" alt="cover art" referrerpolicy="no-referrer" />`
+    const safeCover = safeHttpUrl(top.thumbnail_url);
+    const coverHtml = safeCover
+      ? `<img class="cover-art" src="${esc(safeCover)}" alt="cover art" referrerpolicy="no-referrer" />`
       : `<div class="cover-art mono">no art</div>`;
 
     const metaParts = [];
@@ -277,10 +288,11 @@
         .slice(1, 4)
         .map((m) => {
           const q = encodeURIComponent(`${m.artist || ""} ${m.title || ""}`.trim());
-          const hasDirectYt = Boolean(m.youtube_id || m.youtube_url);
+          const altSafeYt = safeHttpUrl(m.youtube_url);
+          const hasDirectYt = Boolean(m.youtube_id || altSafeYt);
           const url = m.youtube_id
             ? `https://youtu.be/${encodeURIComponent(m.youtube_id)}`
-            : m.youtube_url || `https://www.youtube.com/results?search_query=${q}`;
+            : altSafeYt || `https://www.youtube.com/results?search_query=${q}`;
           const label = hasDirectYt ? "YouTube ↗" : "search on YouTube ↗";
           return `
             <div class="alt-item">
@@ -473,8 +485,9 @@
 
     els.historyList.innerHTML = filtered
       .map((item) => {
-        const thumb = item.thumbnail_url
-          ? `<img class="history-thumb" src="${esc(item.thumbnail_url)}" alt="" referrerpolicy="no-referrer" />`
+        const safeThumb = safeHttpUrl(item.thumbnail_url);
+        const thumb = safeThumb
+          ? `<img class="history-thumb" src="${esc(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
           : `<div class="history-thumb mono">--</div>`;
         return `
           <div class="history-item" data-id="${esc(item.id)}">

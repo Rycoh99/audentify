@@ -145,13 +145,21 @@
                 </div>
               </div>
 
-              <span id="file-recognize-wrap" class="btn-hint-wrap">
-                <button id="file-recognize-btn" type="button" class="primary-btn cta-btn">
-                  recognize selection
-                </button>
-              </span>
+              <div class="file-action-btns">
+                <span id="file-deep-wrap" class="btn-hint-wrap">
+                  <button id="file-deep-btn" type="button" class="secondary-btn" title="multi-window &amp; pitch/speed sweep for hard clips">
+                    deep search
+                  </button>
+                </span>
+                <span id="file-recognize-wrap" class="btn-hint-wrap">
+                  <button id="file-recognize-btn" type="button" class="primary-btn cta-btn">
+                    recognize selection
+                  </button>
+                </span>
+              </div>
             </div>
 
+            <div id="file-deep-panel" class="deep-progress hidden" role="status" aria-live="polite"></div>
             <div id="file-status" class="workspace-status hidden" role="status" aria-live="polite"></div>
           </div>
         </div>
@@ -240,10 +248,12 @@
 
               <div class="url-action-btns">
                 <button id="url-preview-btn" type="button" class="secondary-btn">preview slice</button>
+                <button id="url-deep-btn" type="button" class="secondary-btn" title="multi-window &amp; pitch/speed sweep for hard clips">deep search</button>
                 <button id="url-recognize-btn" type="button" class="primary-btn cta-btn">recognize region</button>
               </div>
             </div>
 
+            <div id="url-deep-panel" class="deep-progress hidden" role="status" aria-live="polite"></div>
             <div id="url-status" class="workspace-status hidden" role="status" aria-live="polite"></div>
 
             <div id="url-preview-box" class="url-preview-box hidden">
@@ -295,6 +305,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/ogg-opus-muxer.js"></script>
+  <script src="/deep-search.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

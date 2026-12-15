@@ -29,6 +29,13 @@
     urlStart: 0,
     urlDuration: 15,
     urlPreviewBlobUrl: null,
+    urlRecognizing: false,
+    // Deep Search
+    deepConfig: { enabled: true, max_probes: 16, extended_probes: 8, cooldown_s: 0, parallel: false, concurrency: 1 },
+    deepRunning: false,
+    deepAbort: null,
+    deepSession: null,
+    deepMeta: null,
     // Local per-browser history
     history: [],
     historyQuery: "",
@@ -67,6 +74,9 @@
     usePlayheadBtn: $("use-playhead-btn"),
     useEndPlayheadBtn: $("use-end-playhead-btn"),
     fileDurPills: Array.from(document.querySelectorAll("#file-dur-pills .pill")),
+    fileDeepWrap: $("file-deep-wrap"),
+    fileDeepBtn: $("file-deep-btn"),
+    fileDeepPanel: $("file-deep-panel"),
     fileRecognizeWrap: $("file-recognize-wrap"),
     fileRecognizeBtn: $("file-recognize-btn"),
     fileStatus: $("file-status"),
@@ -94,6 +104,8 @@
     urlEndInput: $("url-end-input"),
     urlDurPills: Array.from(document.querySelectorAll("#url-dur-pills .pill")),
     urlPreviewBtn: $("url-preview-btn"),
+    urlDeepBtn: $("url-deep-btn"),
+    urlDeepPanel: $("url-deep-panel"),
     urlRecognizeBtn: $("url-recognize-btn"),
     urlStatus: $("url-status"),
     urlPreviewBox: $("url-preview-box"),
@@ -156,7 +168,7 @@
     return worker;
   }
 
-  function callWorker(cmd, payload = {}, callbacks = {}) {
+  function callWorker(cmd, payload = {}, callbacks = {}, transferables = []) {
     const w = getFfmpegWorker();
     const id = ++workerReqId;
     return new Promise((resolve, reject) => {
@@ -168,8 +180,22 @@
         }, callbacks.timeoutMs);
       }
       workerPending.set(id, entry);
-      w.postMessage({ id, cmd, ...payload });
+      if (transferables.length) {
+        w.postMessage({ id, cmd, ...payload }, transferables);
+      } else {
+        w.postMessage({ id, cmd, ...payload });
+      }
     });
+  }
+
+  async function ffmpegEncodePcmForDeep({ pcmBuffer, sampleRate = 16000, af = "" }) {
+    const outBuf = await callWorker(
+      "encode-pcm",
+      { pcmBuffer, sampleRate, af },
+      { timeoutMs: 45000 },
+      [pcmBuffer]
+    );
+    return new Uint8Array(outBuf);
   }
 
   // --- Utilities ---
@@ -188,6 +214,41 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function safeHttpUrl(raw) {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.href;
+      }
+    } catch {}
+    return null;
+  }
+
+  function formatExtractorName(raw) {
+    const base = String(raw || "").trim().toLowerCase().split(":")[0];
+    if (!base) return "web";
+    const brands = {
+      youtube: "YouTube",
+      soundcloud: "SoundCloud",
+      tiktok: "TikTok",
+      instagram: "Instagram",
+      twitch: "Twitch",
+      vimeo: "Vimeo",
+      bandcamp: "Bandcamp",
+      twitter: "X",
+      reddit: "Reddit",
+      dailymotion: "Dailymotion",
+      mixcloud: "Mixcloud",
+      bilibili: "Bilibili",
+      facebook: "Facebook",
+      streamable: "Streamable",
+    };
+    return brands[base] || base;
   }
 
   function formatTime(sec) {
@@ -209,6 +270,65 @@
     if (parts.length === 2) return parts[0] * 60 + parts[1];
     if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
     return 0;
+  }
+
+  function parseTimeToken(token) {
+    const clean = String(token || "").trim().toLowerCase();
+    if (!clean) return null;
+    if (/^\d+(?:\.\d+)?$/.test(clean)) return parseFloat(clean);
+    const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$/.exec(clean);
+    if (m && (m[1] || m[2] || m[3])) {
+      return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
+    }
+    return null;
+  }
+
+  function parseUrlTimestamp(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || "").trim());
+      for (const k of ["t", "start", "time_continue"]) {
+        if (u.searchParams.has(k)) {
+          const v = parseTimeToken(u.searchParams.get(k));
+          if (v !== null && v >= 0) return v;
+        }
+      }
+      if (u.hash) {
+        const frag = u.hash.slice(1);
+        if (frag.startsWith("t=")) {
+          const v = parseTimeToken(frag.slice(2));
+          if (v !== null && v >= 0) return v;
+        }
+        const fqs = new URLSearchParams(frag);
+        if (fqs.has("t")) {
+          const v = parseTimeToken(fqs.get("t"));
+          if (v !== null && v >= 0) return v;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function canonicalUrlKey(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || "").trim());
+      const host = u.hostname.replace(/^www\.|^m\./, "").toLowerCase();
+      if (host === "youtu.be") {
+        const id = u.pathname.replace(/^\/+/, "").split("/")[0];
+        if (id) return `yt:${id}`;
+      } else if (host === "youtube.com" || host === "music.youtube.com") {
+        if (u.pathname === "/watch" && u.searchParams.get("v")) {
+          return `yt:${u.searchParams.get("v")}`;
+        }
+        const m = /^\/(?:shorts|live|embed)\/([^/?#]+)/.exec(u.pathname);
+        if (m) return `yt:${m[1]}`;
+      }
+      const clean = new URL(u.href);
+      for (const k of ["t", "start", "time_continue"]) clean.searchParams.delete(k);
+      clean.hash = "";
+      return clean.href;
+    } catch {
+      return String(rawUrl || "").trim();
+    }
   }
 
   function formatBytes(n) {
@@ -287,15 +407,52 @@
   // --- Mode switching ---
 
   function setMode(mode) {
+    const changed = state.mode !== mode;
     state.mode = mode;
     els.tabs.forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.mode === mode);
     });
     els.controlsFile.classList.toggle("hidden", mode !== "file");
     els.controlsUrl.classList.toggle("hidden", mode !== "url");
+    if (changed) {
+      clearStaleRecognition(mode);
+    }
   }
 
   // --- Result rendering ---
+
+  function buildCandidateRowHtml(m, shiftLabel = null) {
+    const q = encodeURIComponent(`${m.artist || ""} ${m.title || ""}`.trim());
+    const safeYtUrl = safeHttpUrl(m.youtube_url);
+    const hasDirectYt = Boolean(m.youtube_id || safeYtUrl);
+    const url = m.youtube_id
+      ? `https://youtu.be/${encodeURIComponent(m.youtube_id)}`
+      : safeYtUrl || `https://www.youtube.com/results?search_query=${q}`;
+    const label = hasDirectYt ? "YouTube ↗" : "search on YouTube ↗";
+    const shiftBadge = shiftLabel
+      ? `<span class="deep-badge muted mono">${esc(shiftLabel)}</span>`
+      : "";
+    return `
+      <div class="alt-item">
+        <span class="alt-item-main">
+          <span><strong>${esc(m.title)}</strong>${m.artist ? ` — ${esc(m.artist)}` : ""}</span>
+          ${shiftBadge}
+        </span>
+        <a class="action-link" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>
+      </div>`;
+  }
+
+  function buildWeakCandidatesHtml(weakCandidates) {
+    if (!Array.isArray(weakCandidates) || !weakCandidates.length) return "";
+    const items = weakCandidates
+      .map((c) => buildCandidateRowHtml(c.track, c.shift?.label || null))
+      .join("");
+    return `
+      <details class="weak-candidates">
+        <summary class="mono">weak candidates (${weakCandidates.length}) — unverified</summary>
+        <div class="weak-candidates-list">${items}</div>
+      </details>`;
+  }
 
   function renderMatch(data, extraMeta = "", opts = {}) {
     const matches = data.matches || [];
@@ -306,10 +463,11 @@
     const top = matches[0];
     const fullLabel = top.artist ? `${top.artist} - ${top.title}` : top.title;
     const query = encodeURIComponent(`${top.artist || ""} ${top.title || ""}`.trim());
-    const ytDirect = Boolean(top.youtube_id || top.youtube_url);
+    const safeYtUrl = safeHttpUrl(top.youtube_url);
+    const ytDirect = Boolean(top.youtube_id || safeYtUrl);
     const ytHref = top.youtube_id
       ? `https://youtu.be/${encodeURIComponent(top.youtube_id)}`
-      : top.youtube_url || `https://www.youtube.com/results?search_query=${query}`;
+      : safeYtUrl || `https://www.youtube.com/results?search_query=${query}`;
     const directYtHtml = ytDirect
       ? `<a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`
       : "";
@@ -319,12 +477,15 @@
     const spHref = `https://open.spotify.com/search/${query}`;
     const scHref = `https://soundcloud.com/search?q=${query}`;
 
-    const coverHtml = top.thumbnail_url
-      ? `<img class="cover-art" src="${esc(top.thumbnail_url)}" alt="cover art" referrerpolicy="no-referrer" />`
+    const safeCover = safeHttpUrl(top.thumbnail_url);
+    const coverHtml = safeCover
+      ? `<img class="cover-art" src="${esc(safeCover)}" alt="cover art" referrerpolicy="no-referrer" />`
       : `<div class="cover-art mono">no art</div>`;
 
     const metaParts = [];
-    if (data.clip_s) {
+    if (opts.deepProbes) {
+      metaParts.push(`<span class="mono">deep search · ${esc(opts.deepProbes)} probe${opts.deepProbes === 1 ? "" : "s"}</span>`);
+    } else if (data.clip_s) {
       const clipDisp = data.clip_s >= 1 ? Math.round(data.clip_s) : Number(data.clip_s.toFixed(1));
       metaParts.push(`<span class="mono">listened for ${esc(clipDisp)}s</span>`);
     }
@@ -349,25 +510,36 @@
     }
 
     let altHtml = "";
-    if (matches.length > 1) {
+    if (Array.isArray(opts.altCandidates) && opts.altCandidates.length > 0) {
+      const items = opts.altCandidates
+        .map((c) => buildCandidateRowHtml(c.track, c.shift?.label || null))
+        .join("");
+      altHtml = `<div class="alt-matches"><div class="alt-label">other candidates</div>${items}</div>`;
+    } else if (matches.length > 1) {
       const items = matches
         .slice(1)
-        .map((m) => {
-          const q = encodeURIComponent(`${m.artist} ${m.title}`.trim());
-          const hasDirectYt = Boolean(m.youtube_id || m.youtube_url);
-          const url = m.youtube_id
-            ? `https://youtu.be/${encodeURIComponent(m.youtube_id)}`
-            : m.youtube_url || `https://www.youtube.com/results?search_query=${q}`;
-          const label = hasDirectYt ? "YouTube ↗" : "search on YouTube ↗";
-          return `
-            <div class="alt-item">
-              <span><strong>${esc(m.title)}</strong> — ${esc(m.artist)}</span>
-              <a class="action-link" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>
-            </div>`;
-        })
+        .map((m) => buildCandidateRowHtml(m, null))
         .join("");
       altHtml = `<div class="alt-matches"><div class="alt-label">other candidates</div>${items}</div>`;
     }
+
+    const extendBarHtml = opts.canExtend
+      ? `<div class="deep-extend-bar">
+          <span>unconfirmed match — check extreme pitch/speed &amp; key-locked tempo</span>
+          <button type="button" id="deep-extend-btn" class="secondary-btn small">try extended search</button>
+        </div>`
+      : "";
+
+    const weakHtml = buildWeakCandidatesHtml(opts.weakCandidates);
+
+    const kickerText = opts.kicker || "song recognized";
+    const kickerClass = opts.isPossible ? "result-kicker possible" : "result-kicker";
+    const cardClass = opts.isPossible ? "result-card possible" : "result-card";
+    const badgesHtml = Array.isArray(opts.badges)
+      ? opts.badges
+          .map((b) => `<span class="deep-badge mono${b.muted ? " muted" : ""}">${esc(b.text)}</span>`)
+          .join("")
+      : "";
 
     const titleHint = top.artist ? "click to copy artist & title" : "click to copy title";
     const artistHtml = top.artist
@@ -377,10 +549,13 @@
       : "";
 
     els.resultArea.innerHTML = `
-      <div class="result-card">
+      <div class="${cardClass}">
         ${coverHtml}
         <div class="result-info">
-          <div class="result-kicker">song recognized</div>
+          <div class="result-kicker-row">
+            <div class="${kickerClass}">${esc(kickerText)}</div>
+            ${badgesHtml}
+          </div>
           <h3 class="result-title">
             <button type="button" class="copy-trigger" id="copy-title-btn" data-hint="${titleHint}" aria-label="${titleHint}">${esc(top.title)}</button>
           </h3>
@@ -398,7 +573,9 @@
           </div>
         </div>
       </div>
+      ${extendBarHtml}
       ${altHtml}
+      ${weakHtml}
     `;
     els.resultArea.classList.remove("hidden");
     setStageState("matched");
@@ -406,6 +583,9 @@
     bindCopyTrigger($("copy-title-btn"), fullLabel);
     if (top.artist) bindCopyTrigger($("copy-artist-btn"), top.artist);
     if (copyFilename) bindCopyTrigger($("copy-source-file-btn"), copyFilename);
+    if (opts.canExtend && typeof opts.onExtend === "function") {
+      $("deep-extend-btn")?.addEventListener("click", opts.onExtend);
+    }
   }
 
   function getWorkspaceStatusEl(mode) {
@@ -419,26 +599,64 @@
     el.innerHTML = "";
   }
 
-  function renderNoMatch(mode, rangeText = "") {
+  function clearResultArea() {
+    els.resultArea.classList.add("hidden");
+    els.resultArea.innerHTML = "";
+  }
+
+  function clearStaleRecognition(mode) {
+    if (state.fileRecognizing || state.urlRecognizing || state.deepRunning) return;
+    clearResultArea();
+    clearWorkspaceStatus(mode || state.mode);
+    setStageState("");
+  }
+
+  function renderNoMatch(mode, rangeText = "", opts = {}) {
     const el = getWorkspaceStatusEl(mode);
     if (!el) return;
-    if (els.resultArea.querySelector(".result-card.error")) {
-      els.resultArea.classList.add("hidden");
-      els.resultArea.innerHTML = "";
+    clearResultArea();
+    let bodyHtml;
+    if (opts.deepProbes) {
+      bodyHtml = `<span class="workspace-status-label">no match found</span><span class="workspace-status-range mono">${esc(opts.deepProbes)} probes</span>`;
+    } else if (rangeText) {
+      bodyHtml = `<span class="workspace-status-label">no match found for</span><span class="workspace-status-range mono">${esc(rangeText)}</span>`;
+    } else {
+      bodyHtml = `<span class="workspace-status-label">no match found</span>`;
     }
-    const bodyHtml = rangeText
-      ? `<span class="workspace-status-label">no match found for</span><span class="workspace-status-range mono">${esc(rangeText)}</span>`
-      : `<span class="workspace-status-label">no match found</span>`;
+
+    let actionBtnHtml = "";
+    if (opts.canExtend && typeof opts.onExtend === "function") {
+      actionBtnHtml = `<button type="button" class="secondary-btn small" data-status-action="extend">try extended search</button>`;
+    } else if (opts.showDeepTrigger) {
+      actionBtnHtml = `<button type="button" class="secondary-btn small" data-status-action="deep">deep search</button>`;
+    }
+
     el.innerHTML = `
       <div class="workspace-status-body">
         ${bodyHtml}
       </div>
-      <button type="button" class="workspace-status-close" aria-label="dismiss">×</button>
+      <div class="workspace-status-actions">
+        ${actionBtnHtml}
+        <button type="button" class="workspace-status-close" aria-label="dismiss">×</button>
+      </div>
     `;
     el.classList.add("hidden");
     void el.offsetWidth;
     el.classList.remove("hidden");
     setStageState("failed");
+
+    if (Array.isArray(opts.weakCandidates) && opts.weakCandidates.length > 0) {
+      els.resultArea.innerHTML = buildWeakCandidatesHtml(opts.weakCandidates);
+      els.resultArea.classList.remove("hidden");
+    }
+
+    el.querySelector('[data-status-action="extend"]')?.addEventListener("click", () => {
+      opts.onExtend();
+    });
+    el.querySelector('[data-status-action="deep"]')?.addEventListener("click", () => {
+      if (mode === "url") runUrlDeepSearch();
+      else runFileDeepSearch();
+    });
     el.querySelector(".workspace-status-close")?.addEventListener("click", () => {
       clearWorkspaceStatus(mode);
       const hasMatchCard =
@@ -640,21 +858,394 @@
   }
 
   function syncFileRecognizeButton() {
-    const lockedByExtract = state.extractingCount > 0 && !state.fileRecognizing && !state.fileProbing;
-    els.fileRecognizeBtn.disabled = state.fileProbing || state.fileRecognizing || state.extractingCount > 0;
+    const busy = state.fileProbing || state.fileRecognizing || state.deepRunning || state.extractingCount > 0;
+    const lockedByExtract = state.extractingCount > 0 && !state.fileRecognizing && !state.deepRunning && !state.fileProbing;
+    els.fileRecognizeBtn.disabled = busy;
     els.fileRecognizeBtn.classList.toggle("is-locked", lockedByExtract);
-    if (els.fileRecognizeWrap) {
+    if (els.fileDeepBtn) {
+      els.fileDeepBtn.disabled = busy;
+      els.fileDeepBtn.classList.toggle("is-locked", lockedByExtract);
+    }
+    for (const wrap of [els.fileRecognizeWrap, els.fileDeepWrap]) {
+      if (!wrap) continue;
       if (lockedByExtract) {
-        els.fileRecognizeWrap.dataset.hint = "waiting for audio track extraction to finish";
-        els.fileRecognizeWrap.classList.add("has-hint");
+        wrap.dataset.hint = "waiting for audio track extraction to finish";
+        wrap.classList.add("has-hint");
       } else {
-        delete els.fileRecognizeWrap.dataset.hint;
-        els.fileRecognizeWrap.classList.remove("has-hint");
+        delete wrap.dataset.hint;
+        wrap.classList.remove("has-hint");
       }
     }
   }
 
+  function syncUrlActionButtons() {
+    const busy = state.urlRecognizing || state.deepRunning;
+    if (els.urlRecognizeBtn) els.urlRecognizeBtn.disabled = busy;
+    if (els.urlDeepBtn) els.urlDeepBtn.disabled = busy;
+    if (els.urlPreviewBtn) els.urlPreviewBtn.disabled = busy;
+  }
+
+  // --- Deep Search UI & orchestration ---
+
+  function getDeepPanelEl(mode) {
+    return mode === "url" ? els.urlDeepPanel : els.fileDeepPanel;
+  }
+
+  function hideDeepProgress(mode) {
+    const el = getDeepPanelEl(mode);
+    if (!el) return;
+    el.classList.add("hidden");
+    el.innerHTML = "";
+  }
+
+  function renderDeepProgress(mode, { statusText = "running deep search…", probesUsed = 0, maxProbes = 16, windows = [] } = {}) {
+    const el = getDeepPanelEl(mode);
+    if (!el) return;
+    const pct = maxProbes > 0 ? Math.min(100, Math.round((probesUsed / maxProbes) * 100)) : 0;
+    const winParts = Array.isArray(windows) && windows.length > 1
+      ? windows.slice(0, 3).map((w) => `${w.label} ${formatTime(w.startSec)}`)
+      : [];
+    const winHtml = winParts.length
+      ? `<div class="deep-progress-windows mono">windows: ${esc(winParts.join(" · "))}</div>`
+      : "";
+
+    el.innerHTML = `
+      <div class="deep-progress-head">
+        <span class="deep-progress-label">${esc(statusText)}</span>
+        <div class="deep-progress-right">
+          <span class="deep-probe-count mono">${esc(probesUsed)} / ${esc(maxProbes)} probes</span>
+          <button type="button" class="ghost-btn small" data-deep-stop>stop</button>
+        </div>
+      </div>
+      <div class="progress-track">
+        <div class="progress-bar deep-progress-bar" style="width:${pct}%"></div>
+      </div>
+      ${winHtml}
+    `;
+    el.classList.remove("hidden");
+    el.querySelector("[data-deep-stop]")?.addEventListener("click", () => {
+      cancelActiveDeepSearch();
+    });
+  }
+
+  function clearDeepSession() {
+    if (state.deepAbort) {
+      try {
+        state.deepAbort.abort();
+      } catch {}
+      state.deepAbort = null;
+    }
+    state.deepRunning = false;
+    state.deepSession = null;
+    state.deepMeta = null;
+    hideDeepProgress("file");
+    hideDeepProgress("url");
+    syncFileRecognizeButton();
+    syncUrlActionButtons();
+  }
+
+  function cancelActiveDeepSearch() {
+    if (!state.deepRunning || !state.deepAbort) return;
+    state.deepAbort.abort();
+  }
+
+  function renderDeepResult(summary, meta) {
+    const elapsedS = Number(((performance.now() - meta.startedAt) / 1000).toFixed(1));
+    const confirmed = summary.confirmed || [];
+    const possible = summary.possible || [];
+    const weak = summary.weak || [];
+    const primary = confirmed[0] || possible[0] || null;
+    const isPossible = confirmed.length === 0 && possible.length > 0;
+    const onExtend = summary.canExtend ? () => runExtendedDeepSearch() : null;
+
+    if (primary) {
+      clearWorkspaceStatus(meta.mode);
+      const badges = [];
+      if (primary.shift?.label) {
+        badges.push({ text: primary.shift.label, muted: false });
+      }
+
+      const otherCandidates = [...confirmed, ...possible].slice(1);
+      const bestStartSec = primary.bestHit?.windowStartSec ?? meta.fallbackStartSec ?? 0;
+      const extraMeta = `${meta.extraMetaBase} @ ${formatTime(bestStartSec)}`;
+
+      if (confirmed.length > 0 || !meta.historyRecorded) {
+        addHistoryEntry(primary.track, meta.historySource);
+        meta.historyRecorded = true;
+      }
+
+      renderMatch(
+        { matched: true, matches: [primary.track], elapsed_s: elapsedS },
+        extraMeta,
+        {
+          copyFilename: meta.copyFilename || null,
+          kicker: isPossible ? "possible match" : "song recognized",
+          isPossible,
+          badges,
+          deepProbes: summary.probesUsed,
+          altCandidates: otherCandidates,
+          weakCandidates: weak,
+          canExtend: summary.canExtend,
+          onExtend,
+        }
+      );
+      return;
+    }
+
+    renderNoMatch(meta.mode, "", {
+      deepProbes: summary.probesUsed,
+      canExtend: summary.canExtend,
+      onExtend,
+      weakCandidates: weak,
+      clearResultArea: true,
+    });
+  }
+
+  async function runDeepWaterfall(mode, session, meta, isExtended = false) {
+    const abortCtrl = new AbortController();
+    state.deepAbort = abortCtrl;
+    state.deepRunning = true;
+    state.deepSession = session;
+    state.deepMeta = meta;
+    clearWorkspaceStatus(mode);
+    setStageState("searching");
+    syncFileRecognizeButton();
+    syncUrlActionButtons();
+
+    const initialMax = state.deepConfig?.max_probes || 16;
+    renderDeepProgress(mode, {
+      statusText: isExtended ? "stage 3 · starting extended search…" : "analyzing audio windows…",
+      probesUsed: isExtended ? session.getSummary().probesUsed : 0,
+      maxProbes: isExtended ? session.getSummary().maxProbes + (state.deepConfig?.extended_probes || 8) : initialMax,
+      windows: session.windows,
+    });
+
+    const onProgress = (info) => {
+      if (abortCtrl.signal.aborted) return;
+      renderDeepProgress(mode, {
+        statusText: info.statusText || info.activeProbe?.label || "running deep search…",
+        probesUsed: info.probesUsed,
+        maxProbes: info.maxProbes,
+        windows: info.windows,
+      });
+    };
+
+    try {
+      const summary = isExtended
+        ? await session.runExtendedSearch({ signal: abortCtrl.signal, onProgress })
+        : await session.runBaseSearch({ signal: abortCtrl.signal, onProgress });
+      hideDeepProgress(mode);
+      renderDeepResult(summary, meta);
+    } catch (err) {
+      hideDeepProgress(mode);
+      if (err && err.name === "AbortError") {
+        const partial = session.getSummary({ cancelled: true });
+        if (partial.confirmed.length > 0 || partial.possible.length > 0) {
+          renderDeepResult(partial, meta);
+        } else {
+          setStageState("");
+          showToast("deep search stopped");
+        }
+      } else {
+        renderError(err?.message || "deep search failed");
+      }
+    } finally {
+      state.deepRunning = false;
+      if (state.deepAbort === abortCtrl) state.deepAbort = null;
+      syncFileRecognizeButton();
+      syncUrlActionButtons();
+    }
+  }
+
+  async function runFileDeepSearch() {
+    if (!state.mediaFile || !state.mediaInfo || state.extractingCount > 0 || state.deepRunning || state.fileRecognizing) {
+      return;
+    }
+    const ds = window.AudentifyDeepSearch;
+    if (!ds) {
+      renderError("deep search module failed to load");
+      return;
+    }
+
+    clearDeepSession();
+    clearResultArea();
+    const file = state.mediaFile;
+    const info = state.mediaInfo;
+    const trackIdx = state.mediaTrackIdx;
+    const span = ds.computeAnalysisSpan(info.duration || 0, state.mediaStart, state.mediaDuration, {
+      maxFullDuration: 180,
+      centeredWindow: 120,
+    });
+
+    const abortCtrl = new AbortController();
+    state.deepAbort = abortCtrl;
+    state.deepRunning = true;
+    clearWorkspaceStatus("file");
+    setStageState("searching");
+    syncFileRecognizeButton();
+    renderDeepProgress("file", {
+      statusText: "decoding audio locally for deep search…",
+      probesUsed: 0,
+      maxProbes: state.deepConfig?.max_probes || 16,
+    });
+
+    try {
+      if (state.workerNeedsMount) {
+        await callWorker("probe", { file });
+        state.workerNeedsMount = false;
+      }
+      if (abortCtrl.signal.aborted) {
+        const e = new Error("deep search cancelled");
+        e.name = "AbortError";
+        throw e;
+      }
+
+      const decoded = await callWorker(
+        "decode-pcm",
+        {
+          start: span.start,
+          duration: span.duration,
+          track: trackIdx,
+          sampleRate: ds.SAMPLE_RATE,
+        },
+        { timeoutMs: 90000 }
+      );
+      if (abortCtrl.signal.aborted) {
+        const e = new Error("deep search cancelled");
+        e.name = "AbortError";
+        throw e;
+      }
+
+      const pcm = new Float32Array(decoded.buffer);
+      const trackSuffix = info.audio_tracks.length > 1 ? ` · track ${trackIdx + 1}` : "";
+      const session = ds.createDeepSearchSession({
+        pcm,
+        sampleRate: decoded.sampleRate || ds.SAMPLE_RATE,
+        offsetSeconds: decoded.start || 0,
+        selectionStartSec: state.mediaStart,
+        selectionDurationSec: state.mediaDuration,
+        ffmpegEncodePcm: ffmpegEncodePcmForDeep,
+        concurrency: state.deepConfig?.parallel ? (Number(state.deepConfig.concurrency) || 3) : 1,
+      });
+
+      const meta = {
+        mode: "file",
+        extraMetaBase: `${file.name}${trackSuffix}`,
+        copyFilename: file.name,
+        historySource: `file:${file.name}${trackSuffix}`,
+        fallbackStartSec: state.mediaStart,
+        startedAt: performance.now(),
+        historyRecorded: false,
+      };
+
+      await runDeepWaterfall("file", session, meta, false);
+    } catch (err) {
+      hideDeepProgress("file");
+      state.deepRunning = false;
+      if (state.deepAbort === abortCtrl) state.deepAbort = null;
+      syncFileRecognizeButton();
+      if (err && err.name === "AbortError") {
+        setStageState("");
+        showToast("deep search stopped");
+      } else {
+        renderError(err?.message || "deep search failed");
+      }
+    }
+  }
+
+  async function runUrlDeepSearch() {
+    if (!state.urlSession || state.deepRunning || state.urlRecognizing) return;
+    const ds = window.AudentifyDeepSearch;
+    if (!ds) {
+      renderError("deep search module failed to load");
+      return;
+    }
+
+    clearDeepSession();
+    const sess = state.urlSession;
+    const span = ds.computeAnalysisSpan(sess.duration || 0, state.urlStart, state.urlDuration, {
+      maxFullDuration: 90,
+      centeredWindow: 90,
+    });
+
+    const abortCtrl = new AbortController();
+    state.deepAbort = abortCtrl;
+    state.deepRunning = true;
+    clearWorkspaceStatus("url");
+    clearResultArea();
+    setStageState("searching");
+    syncUrlActionButtons();
+    renderDeepProgress("url", {
+      statusText: "fetching audio window from url…",
+      probesUsed: 0,
+      maxProbes: state.deepConfig?.max_probes || 16,
+    });
+
+    try {
+      const params = new URLSearchParams({
+        start: String(span.start),
+        duration: String(span.duration),
+      });
+      const resp = await fetch(`/api/url/${encodeURIComponent(sess.url_id)}/audio?${params.toString()}`, {
+        signal: abortCtrl.signal,
+      });
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => ({}));
+        throw new Error(d.error || `failed to fetch audio slice (${resp.status})`);
+      }
+      const actualStart = Number(resp.headers.get("X-Clip-Start") ?? span.start);
+      const oggBuf = await resp.arrayBuffer();
+
+      renderDeepProgress("url", {
+        statusText: "decoding audio locally for deep search…",
+        probesUsed: 0,
+        maxProbes: state.deepConfig?.max_probes || 16,
+      });
+      const decoded = await ds.decodeAudioBufferToMono16k(oggBuf, ds.SAMPLE_RATE);
+
+      const session = ds.createDeepSearchSession({
+        pcm: decoded.pcm,
+        sampleRate: decoded.sampleRate,
+        offsetSeconds: Number.isFinite(actualStart) ? actualStart : span.start,
+        selectionStartSec: state.urlStart,
+        selectionDurationSec: state.urlDuration,
+        ffmpegEncodePcm: ffmpegEncodePcmForDeep,
+        concurrency: state.deepConfig?.parallel ? (Number(state.deepConfig.concurrency) || 3) : 1,
+      });
+
+      const brandName = formatExtractorName(sess.extractor);
+      const meta = {
+        mode: "url",
+        extraMetaBase: brandName,
+        copyFilename: null,
+        historySource: `${brandName}:${(sess.title || "").slice(0, 48)}`,
+        fallbackStartSec: state.urlStart,
+        startedAt: performance.now(),
+        historyRecorded: false,
+      };
+
+      await runDeepWaterfall("url", session, meta, false);
+    } catch (err) {
+      hideDeepProgress("url");
+      state.deepRunning = false;
+      if (state.deepAbort === abortCtrl) state.deepAbort = null;
+      syncUrlActionButtons();
+      if (err && err.name === "AbortError") {
+        setStageState("");
+        showToast("deep search stopped");
+      } else {
+        renderError(err?.message || "deep search failed");
+      }
+    }
+  }
+
+  async function runExtendedDeepSearch() {
+    if (state.deepRunning || !state.deepSession || !state.deepMeta) return;
+    await runDeepWaterfall(state.deepMeta.mode, state.deepSession, state.deepMeta, true);
+  }
+
   function resetMediaPlayers() {
+    clearDeepSession();
     state.mediaGeneration += 1;
     els.mediaVideo.pause();
     els.mediaAudio.pause();
@@ -786,6 +1377,10 @@
 
   async function activateMediaTrack(trackIdx, preserveTime = true) {
     if (!state.mediaInfo) return;
+    if (trackIdx !== state.mediaTrackIdx) {
+      clearDeepSession();
+      clearStaleRecognition("file");
+    }
     const prevPlayer = getActiveMediaPlayer();
     const curTime = preserveTime ? prevPlayer.currentTime || 0 : 0;
     const wasPlaying = !prevPlayer.paused;
@@ -932,6 +1527,7 @@
     if (!file) return;
     if (state.mode !== "file") setMode("file");
     clearWorkspaceStatus("file");
+    clearResultArea();
     state.fileProbing = true;
     syncFileRecognizeButton();
     showFileProgress(`inspecting ${file.name} locally…`, 15);
@@ -965,6 +1561,7 @@
     const file = state.mediaFile;
     const info = state.mediaInfo;
     clearWorkspaceStatus("file");
+    clearResultArea();
     state.fileRecognizing = true;
     setStageState("searching");
     syncFileRecognizeButton();
@@ -1007,7 +1604,7 @@
           totalDur > 0 ? Math.min(totalDur, state.mediaStart + state.mediaDuration) : state.mediaStart + state.mediaDuration;
         const trackSuffix = info.audio_tracks.length > 1 ? ` · track ${state.mediaTrackIdx + 1}` : "";
         const rangeText = `${formatTime(state.mediaStart)}–${formatTime(endSec)}${trackSuffix}`;
-        renderNoMatch("file", rangeText);
+        renderNoMatch("file", rangeText, { showDeepTrigger: true });
       }
     } catch (err) {
       renderError(err.message);
@@ -1019,6 +1616,21 @@
   }
 
   // --- URL MODE ---
+
+  function updateUrlDurationBadge() {
+    const sess = state.urlSession;
+    if (!sess) return;
+    if (sess.is_live) {
+      els.urlDurationBadge.textContent = "live";
+    } else if (sess.duration) {
+      els.urlDurationBadge.textContent =
+        state.urlStart > 0
+          ? `${formatTime(state.urlStart)} / ${formatTime(sess.duration)}`
+          : formatTime(sess.duration);
+    } else {
+      els.urlDurationBadge.textContent = state.urlStart > 0 ? `@ ${formatTime(state.urlStart)}` : "unknown length";
+    }
+  }
 
   function updateUrlTimeline() {
     const dur = state.urlSession?.duration || 0;
@@ -1033,6 +1645,7 @@
       state.urlStart,
       state.urlDuration
     );
+    updateUrlDurationBadge();
   }
 
   function clearUrlPreview() {
@@ -1045,9 +1658,44 @@
     }
   }
 
+  function isSameLoadedUrl(url) {
+    if (!state.urlSession) return false;
+    const nextKey = canonicalUrlKey(url);
+    if (!nextKey) return false;
+    return (
+      nextKey === canonicalUrlKey(state.urlSession.source_url) ||
+      nextKey === canonicalUrlKey(state.urlSession.webpage_url)
+    );
+  }
+
+  function applySameUrlTimestamp(url, { showFeedback = false } = {}) {
+    if (!isSameLoadedUrl(url)) return false;
+    const parsedTs = parseUrlTimestamp(url);
+    const nextStart = parsedTs !== null ? parsedTs : 0;
+    const dur = state.urlSession.duration;
+    const clamped = dur && nextStart >= dur ? Math.max(0, dur - 15) : nextStart;
+
+    clearDeepSession();
+    clearStaleRecognition("url");
+    clearUrlPreview();
+    state.urlStart = clamped;
+    state.urlSession.source_url = url;
+    els.urlOpenLink.href = safeHttpUrl(url) || safeHttpUrl(state.urlSession.webpage_url) || "#";
+    updateUrlTimeline();
+    if (showFeedback) {
+      showToast(`jumped to url timestamp ${formatTime(state.urlStart)}`);
+    }
+    return true;
+  }
+
   async function probeUrl(rawUrl) {
     const url = rawUrl.trim();
     if (!url) return;
+    if (applySameUrlTimestamp(url, { showFeedback: true })) {
+      return;
+    }
+    clearDeepSession();
+    clearResultArea();
     els.urlProbeBtn.disabled = true;
     els.urlProbeBtn.textContent = "loading…";
     clearWorkspaceStatus("url");
@@ -1064,18 +1712,14 @@
       state.urlSession = data;
       state.urlStart = data.initial_start || 0;
 
-      els.urlExtractor.textContent = data.extractor || "web";
-      els.urlDurationBadge.textContent = data.is_live
-        ? "live"
-        : data.duration
-        ? formatTime(data.duration)
-        : "unknown length";
+      els.urlExtractor.textContent = formatExtractorName(data.extractor);
       els.urlTitle.textContent = data.title || url;
       els.urlUploader.textContent = data.uploader || "";
-      els.urlOpenLink.href = data.webpage_url || url;
+      els.urlOpenLink.href = safeHttpUrl(url) || safeHttpUrl(data.webpage_url) || "#";
 
-      if (data.thumbnail) {
-        els.urlThumb.src = data.thumbnail;
+      const safeUrlThumb = safeHttpUrl(data.thumbnail);
+      if (safeUrlThumb) {
+        els.urlThumb.src = safeUrlThumb;
         els.urlThumb.classList.remove("hidden");
       } else {
         els.urlThumb.classList.add("hidden");
@@ -1141,11 +1785,13 @@
   }
 
   async function recognizeUrlRegion() {
-    if (!state.urlSession) return;
+    if (!state.urlSession || state.urlRecognizing || state.deepRunning) return;
     const sess = state.urlSession;
     clearWorkspaceStatus("url");
+    clearResultArea();
     setStageState("searching");
-    els.urlRecognizeBtn.disabled = true;
+    state.urlRecognizing = true;
+    syncUrlActionButtons();
     els.urlRecognizeBtn.textContent = "recognizing…";
     try {
       const resp = await fetch(`/api/url/${encodeURIComponent(sess.url_id)}/recognize`, {
@@ -1167,20 +1813,22 @@
           totalDur > 0
             ? Math.max(0, Math.min(totalDur, state.urlStart + state.urlDuration) - state.urlStart)
             : state.urlDuration;
-        const src = `${(sess.extractor || "url").toLowerCase()}:${sess.title.slice(0, 48)}`;
+        const brandName = formatExtractorName(sess.extractor);
+        const src = `${brandName}:${sess.title.slice(0, 48)}`;
         addHistoryEntry(data.matches[0], src);
-        renderMatch({ ...data, clip_s: clipSec }, `${sess.extractor} @ ${formatTime(state.urlStart)}`);
+        renderMatch({ ...data, clip_s: clipSec }, `${brandName} @ ${formatTime(state.urlStart)}`);
       } else {
         const totalDur = sess.duration || 0;
         const endSec =
           totalDur > 0 ? Math.min(totalDur, state.urlStart + state.urlDuration) : state.urlStart + state.urlDuration;
-        renderNoMatch("url", `${formatTime(state.urlStart)}–${formatTime(endSec)}`);
+        renderNoMatch("url", `${formatTime(state.urlStart)}–${formatTime(endSec)}`, { showDeepTrigger: true });
       }
     } catch (err) {
       renderError(err.message);
     } finally {
-      els.urlRecognizeBtn.disabled = false;
+      state.urlRecognizing = false;
       els.urlRecognizeBtn.textContent = "recognize region";
+      syncUrlActionButtons();
     }
   }
 
@@ -1247,8 +1895,9 @@
     }
     els.historyList.innerHTML = filtered
       .map((item) => {
-        const thumb = item.thumbnail_url
-          ? `<img class="history-thumb" src="${esc(item.thumbnail_url)}" alt="" referrerpolicy="no-referrer" />`
+        const safeThumb = safeHttpUrl(item.thumbnail_url);
+        const thumb = safeThumb
+          ? `<img class="history-thumb" src="${esc(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
           : `<div class="history-thumb mono">--</div>`;
         const fileSrc = parseFileSource(item.source || "");
         const subHtml = fileSrc
@@ -1295,10 +1944,13 @@
       state.publicMode = Boolean(health.public_mode);
       state.ytDlpAvailable = Boolean(health.yt_dlp);
       state.urlModeAvailable = health.url_mode !== undefined ? Boolean(health.url_mode) : state.ytDlpAvailable;
+      if (health.deep_search && typeof health.deep_search === "object") {
+        state.deepConfig = { ...state.deepConfig, ...health.deep_search };
+      }
     } catch {}
 
     if (els.urlDisabledNotice && els.urlControlsBody) {
-      if (state.publicMode) {
+      if (!state.urlModeAvailable && state.publicMode) {
         els.urlDisabledNotice.classList.remove("hidden");
         els.urlControlsBody.classList.add("hidden");
       } else if (!state.urlModeAvailable) {
@@ -1307,7 +1959,7 @@
       }
     }
     const prefillUrl = new URLSearchParams(window.location.search).get("url")?.trim();
-    if (prefillUrl && state.urlModeAvailable && !state.publicMode) {
+    if (prefillUrl && state.urlModeAvailable) {
       setMode("url");
       els.urlInput.value = prefillUrl;
       try {
@@ -1348,6 +2000,7 @@
     onChange: ({ start, duration, startChanged }) => {
       state.mediaStart = start;
       state.mediaDuration = duration;
+      clearStaleRecognition("file");
       updateFileTimeline();
       if (startChanged) {
         const player = getActiveMediaPlayer();
@@ -1360,12 +2013,14 @@
 
   wireTimeInput(els.fileStartInput, (val) => {
     state.mediaStart = parseTime(val);
+    clearStaleRecognition("file");
     updateFileTimeline();
   });
 
   wireTimeInput(els.fileEndInput, (val) => {
     const total = state.mediaInfo?.duration || 0;
     state.mediaDuration = computeDurationFromEnd(val, state.mediaStart, total);
+    clearStaleRecognition("file");
     updateFileTimeline();
   });
 
@@ -1373,6 +2028,7 @@
     const player = getActiveMediaPlayer();
     if (!player) return;
     state.mediaStart = player.currentTime || 0;
+    clearStaleRecognition("file");
     updateFileTimeline();
     showToast(`start set to ${formatTime(state.mediaStart)}`);
   });
@@ -1380,6 +2036,7 @@
   els.useEndPlayheadBtn.addEventListener("click", () => {
     const player = getActiveMediaPlayer();
     if (!player) return;
+    clearStaleRecognition("file");
     const total = state.mediaInfo?.duration || 0;
     let targetEnd = player.currentTime || 0;
     if (total > 0) targetEnd = Math.min(total, targetEnd);
@@ -1417,11 +2074,13 @@
     pill.addEventListener("click", () => {
       state.mediaDuration = Number(pill.dataset.sec);
       els.fileDurPills.forEach((p) => p.classList.toggle("active", p === pill));
+      clearStaleRecognition("file");
       updateFileTimeline();
     });
   });
 
   els.fileRecognizeBtn.addEventListener("click", recognizeCurrentMedia);
+  els.fileDeepBtn?.addEventListener("click", runFileDeepSearch);
 
   // URL controls
   els.urlForm.addEventListener("submit", (e) => {
@@ -1429,10 +2088,20 @@
     probeUrl(els.urlInput.value);
   });
 
+  els.urlInput.addEventListener("input", () => {
+    const raw = els.urlInput.value.trim();
+    if (!raw || !isSameLoadedUrl(raw)) return;
+    const ts = parseUrlTimestamp(raw);
+    if (ts !== null && Math.floor(ts) !== Math.floor(state.urlStart)) {
+      applySameUrlTimestamp(raw, { showFeedback: false });
+    }
+  });
+
   els.urlChapters.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-start]");
     if (!chip) return;
     state.urlStart = Number(chip.dataset.start) || 0;
+    clearStaleRecognition("url");
     updateUrlTimeline();
   });
 
@@ -1457,18 +2126,21 @@
     onChange: ({ start, duration }) => {
       state.urlStart = start;
       state.urlDuration = duration;
+      clearStaleRecognition("url");
       updateUrlTimeline();
     },
   });
 
   wireTimeInput(els.urlStartInput, (val) => {
     state.urlStart = parseTime(val);
+    clearStaleRecognition("url");
     updateUrlTimeline();
   });
 
   wireTimeInput(els.urlEndInput, (val) => {
     const total = state.urlSession?.duration || 0;
     state.urlDuration = computeDurationFromEnd(val, state.urlStart, total);
+    clearStaleRecognition("url");
     updateUrlTimeline();
   });
 
@@ -1476,11 +2148,13 @@
     pill.addEventListener("click", () => {
       state.urlDuration = Number(pill.dataset.sec);
       els.urlDurPills.forEach((p) => p.classList.toggle("active", p === pill));
+      clearStaleRecognition("url");
       updateUrlTimeline();
     });
   });
 
   els.urlPreviewBtn.addEventListener("click", previewUrlSlice);
+  els.urlDeepBtn?.addEventListener("click", runUrlDeepSearch);
   els.urlRecognizeBtn.addEventListener("click", recognizeUrlRegion);
 
   // Global drag & drop

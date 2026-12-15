@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import struct
 import subprocess
 import tempfile
 import zlib
 from abc import ABC, abstractmethod
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
+
+ALLOWED_PROXY_SCHEMES = ("http", "https", "socks4", "socks4a", "socks5", "socks5h")
 
 MAX_DECOMPRESSED_FRAME_BYTES = 4 * 1024 * 1024
 
@@ -128,7 +133,12 @@ def _encode_varint(v: int) -> bytes:
 
 def _read_varint(buf: bytes, idx: int) -> tuple[int, int]:
     res = shift = 0
+    buf_len = len(buf)
     while True:
+        if idx >= buf_len:
+            raise ValueError("truncated protobuf varint")
+        if shift >= 70:
+            raise ValueError("malformed protobuf varint")
         b = buf[idx]
         idx += 1
         res |= (b & 0x7F) << shift
@@ -151,18 +161,25 @@ def _pb_bytes(field: int, val: bytes) -> bytes:
 
 def _pb_parse(buf: bytes) -> list[tuple[int, int, bytes | int]]:
     idx = 0
+    buf_len = len(buf)
     fields: list[tuple[int, int, bytes | int]] = []
-    while idx < len(buf):
+    while idx < buf_len:
         tag, idx = _read_varint(buf, idx)
         fn, wt = tag >> 3, tag & 7
         if wt == 0:
             v, idx = _read_varint(buf, idx)
         elif wt == 1:
+            if idx + 8 > buf_len:
+                raise ValueError("truncated protobuf fixed64")
             v, idx = buf[idx : idx + 8], idx + 8
         elif wt == 2:
             n, idx = _read_varint(buf, idx)
+            if n < 0 or n > buf_len - idx:
+                raise ValueError("truncated protobuf length-delimited field")
             v, idx = buf[idx : idx + n], idx + n
         elif wt == 5:
+            if idx + 4 > buf_len:
+                raise ValueError("truncated protobuf fixed32")
             v, idx = buf[idx : idx + 4], idx + 4
         else:
             raise ValueError(f"Unsupported protobuf wire type {wt}")
@@ -321,6 +338,48 @@ def parse_s3_response(resp_bytes: bytes) -> list[TrackMatch]:
     return matches
 
 
+def _validate_proxy_url(proxy: str | None) -> str | None:
+    if not proxy:
+        return None
+    cleaned = proxy.strip()
+    if not cleaned:
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError("ENDPOINT_PROXY contains invalid whitespace or control characters")
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() not in ALLOWED_PROXY_SCHEMES or not parsed.hostname:
+        raise ValueError(
+            f"ENDPOINT_PROXY must use one of {', '.join(ALLOWED_PROXY_SCHEMES)}:// with a valid host"
+        )
+    return cleaned
+
+
+def format_proxy_for_log(proxy: str | None) -> str:
+    """Return scheme://host:port with any credentials stripped, safe for startup logs."""
+    if not proxy:
+        return ""
+    parsed = urlsplit(proxy)
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    port = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{host}{port}"
+
+
+def _redact_proxy_error(err: str, proxy: str | None) -> str:
+    if not proxy or not err:
+        return err
+    safe = format_proxy_for_log(proxy) or "<proxy>"
+    out = err.replace(proxy, safe)
+    parsed = urlsplit(proxy)
+    if parsed.password:
+        out = out.replace(parsed.password, "***")
+    if parsed.username:
+        out = out.replace(f"{parsed.username}:***@", "")
+        out = out.replace(f"{parsed.username}@", "")
+    return out
+
+
 class GoogleSoundSearchRecognizer(Recognizer):
     """Calls Google's S3Bidi gRPC endpoint via curl --http2"""
 
@@ -332,11 +391,16 @@ class GoogleSoundSearchRecognizer(Recognizer):
         headers: dict[str, str] | None = None,
         locale: str = "en-US",
         country: str = "US",
+        proxy: str | None = None,
     ) -> None:
         self.endpoint = endpoint
         self.headers = dict(headers or DEFAULT_HEADERS)
         self.locale = locale
         self.country = country
+        raw_proxy = proxy if proxy is not None else (
+            os.environ.get("ENDPOINT_PROXY") or os.environ.get("AUDENTIFY_ENDPOINT_PROXY") or ""
+        )
+        self.proxy = _validate_proxy_url(raw_proxy)
 
     def recognize_ogg_opus(self, ogg_bytes: bytes, timeout: int = 30) -> RecognitionResult:
         if not ogg_bytes:
@@ -344,11 +408,14 @@ class GoogleSoundSearchRecognizer(Recognizer):
 
         # Stream the audio payload via stdin so user audio stays in RAM and never touches disk
         payload = build_s3_request(ogg_bytes, locale=self.locale, country=self.country)
-        with tempfile.NamedTemporaryFile(suffix=".hdr.txt") as hdr_f:
+        with ExitStack() as stack:
+            hdr_f = stack.enter_context(tempfile.NamedTemporaryFile(suffix=".hdr.txt"))
             cmd = [
                 "curl",
                 "-sS",
                 "--http2",
+                "--max-filesize",
+                "8388608",
                 "-m",
                 str(timeout),
                 "-X",
@@ -358,12 +425,20 @@ class GoogleSoundSearchRecognizer(Recognizer):
                 "--data-binary",
                 "@-",
             ]
+            if self.proxy:
+                # Pass proxy via 0600 temp config file so credentials stay out of process argv / ps
+                cfg_f = stack.enter_context(tempfile.NamedTemporaryFile(mode="w", suffix=".curl.cfg", encoding="utf-8"))
+                os.chmod(cfg_f.name, 0o600)
+                escaped = self.proxy.replace("\\", "\\\\").replace('"', '\\"')
+                cfg_f.write(f'proxy = "{escaped}"\n')
+                cfg_f.flush()
+                cmd += ["-K", cfg_f.name]
             for k, v in self.headers.items():
                 cmd += ["-H", f"{k}: {v}"]
             cmd.append(self.endpoint)
             res = subprocess.run(cmd, input=payload, capture_output=True, timeout=timeout + 5)
             if res.returncode != 0:
-                err = res.stderr.decode("utf-8", errors="replace").strip()
+                err = _redact_proxy_error(res.stderr.decode("utf-8", errors="replace").strip(), self.proxy)
                 raise RuntimeError(f"curl failed: {err}")
 
             headers_txt = Path(hdr_f.name).read_text(errors="replace")

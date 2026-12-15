@@ -835,16 +835,72 @@ input:focus {
   font-weight: 600;
 }
 
-.url-action-btns {
+.url-action-btns,
+.file-action-btns {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .url-preview-box {
   background: #000;
   border: 1px solid var(--border-strong);
   padding: 6px;
+}
+
+/* Deep Search live progress panel */
+.deep-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--blue);
+  animation: status-in 0.14s ease-out;
+}
+
+.deep-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.deep-progress-label {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.deep-progress-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.deep-probe-count {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.deep-progress-bar {
+  background: var(--blue);
+}
+
+.deep-progress-windows {
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+.workspace-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 /* Inline workspace status (e.g. no match) */
@@ -933,6 +989,89 @@ input:focus {
 
 .result-card.error {
   border-left-color: var(--red);
+}
+
+.result-card.possible {
+  border-left-color: var(--blue);
+}
+
+.result-kicker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.result-kicker-row .result-kicker {
+  margin-bottom: 0;
+}
+
+.result-kicker.possible {
+  color: var(--blue);
+}
+
+.deep-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+
+.deep-badge.muted {
+  color: var(--text-muted);
+}
+
+.deep-extend-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.weak-candidates {
+  margin-top: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.weak-candidates summary {
+  padding: 9px 14px;
+  font-size: 0.84rem;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.weak-candidates summary:hover {
+  color: var(--text-muted);
+  background: var(--surface-2);
+}
+
+.weak-candidates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 12px;
+}
+
+.alt-item-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
 }
 
 .cover-art {

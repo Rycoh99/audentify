@@ -12,6 +12,11 @@ data/
 tools/
 .balena/
 
+# Local secrets / environment config
+.env
+.env.local
+.env.*.local
+
 # OS / editors
 .DS_Store
 Thumbs.db

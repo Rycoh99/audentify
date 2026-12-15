@@ -59,40 +59,67 @@ python3 recognize.py video.mkv --start 45 --duration 15 --json
 
 ### docker (public / minimal)
 
-the included `Dockerfile` ships only Python + `curl` (no `ffmpeg`, no `yt-dlp`) with `AUDENTIFY_PUBLIC_MODE=1` enabled by default
+the included `Dockerfile` ships only Python + `curl` (no `ffmpeg`, no `yt-dlp`) with `AUDENTIFY_PUBLIC_MODE=1` and `AUDENTIFY_URL_MODE=0` by default
 
 ```bash
 docker build -t audentify .
 docker run -d --name audentify --restart unless-stopped \
   --read-only --tmpfs /tmp:noexec,nosuid,nodev,size=16m \
   --cap-drop=ALL --security-opt=no-new-privileges \
+  --pids-limit 64 --memory 256m \
+  -p 127.0.0.1:8765:8765 \
+  audentify
+```
+
+to opt into hardened public URL mode (`yt-dlp` + `ffmpeg` + SSRF protection + platform-only extractor allowlist):
+
+```bash
+docker build --build-arg INSTALL_URL_TOOLS=1 -t audentify .
+docker run -d --name audentify --restart unless-stopped \
+  --read-only --tmpfs /tmp:noexec,nosuid,nodev,size=128m \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  --pids-limit 128 --memory 512m \
+  -e AUDENTIFY_PUBLIC_MODE=1 -e AUDENTIFY_URL_MODE=1 \
   -p 127.0.0.1:8765:8765 \
   audentify
 ```
 
 ## configuration
 
+supports `.env` (see `.env.example`) as well as standard environment variables (shell / Docker vars always take precedence):
+
 | variable | default | description |
 | --- | --- | --- |
+| `ENDPOINT_PROXY` | *(unset)* | optional proxy for Google Sound Search `curl --http2` calls only (`http://`, `https://`, `socks5://`, `socks5h://`, including rotating IPv6 proxies) |
+| `PARALLEL_DEEP_SEARCH` | `0` | run Deep Search probes concurrently (`1` = 3 in-flight per wave, `0` = strictly sequential) |
 | `AUDENTIFY_HOST` | `127.0.0.1` | bind host |
 | `AUDENTIFY_PORT` | `8765` | bind port |
-| `AUDENTIFY_PUBLIC_MODE` | `0` | disable `/api/url/*` and `/api/recognize`, tighten Opus cap to 256 KB (`1`/`true`/`yes`) |
+| `AUDENTIFY_PUBLIC_MODE` | `0` | disable `/api/recognize`, sanitize errors, tighten limits (`1`/`true`/`yes`) |
+| `AUDENTIFY_URL_MODE` | `1` (`0` public) | enable `/api/url/*` (`yt-dlp` + `ffmpeg`); public mode enforces SSRF IP blocking, platform-only `--ies` allowlist, and `ffmpeg` protocol whitelisting |
+| `AUDENTIFY_URL_RATE_LIMIT_RPM` | `20` (`6` public) | per-IP requests per minute for `/api/url/*` endpoints |
 | `AUDENTIFY_RATE_LIMIT_RPM` | `30` (`20` public) | per-IP requests per minute (RAM only, never logged) |
 | `AUDENTIFY_GLOBAL_RATE_LIMIT_RPM` | `0` (`120` public) | global requests per minute across all IPs (`0` = unlimited) |
 | `AUDENTIFY_MAX_CONCURRENT` | `6` | max concurrent recognition/media jobs |
+| `AUDENTIFY_DEEP_MAX_PROBES` | `32` (`16` public) | base Deep Search probe budget per session |
+| `AUDENTIFY_DEEP_EXTENDED_PROBES` | `16` (`8` public) | one-time Stage 3 extended Deep Search bonus probes |
+| `AUDENTIFY_DEEP_COOLDOWN_S` | `0` (`60` public) | per-IP cooldown in seconds between Deep Search sessions |
 | `AUDENTIFY_TRUST_PROXY` | `auto` | auto-detects Cloudflare (`CF-Connecting-IP`) and reverse-proxy headers when the TCP peer is loopback/private (`auto`/`1`/`0`) |
 | `AUDENTIFY_CORS_ORIGIN` | `*` | `Access-Control-Allow-Origin` header value |
-| `AUDENTIFY_YTDLP_PROXY` | *(unset)* | proxy URL passed to `yt-dlp` |
+| `AUDENTIFY_YTDLP_EXTRACTORS` | *(platform allowlist)* | comma-separated `yt-dlp --ies` allowlist in public mode (`generic` is always excluded) |
+| `AUDENTIFY_YTDLP_PROXY` | *(unset)* | proxy URL passed to `yt-dlp` via `0600` temp config |
 | `AUDENTIFY_YTDLP_COOKIES` | *(unset)* | path to cookies file passed to `yt-dlp` |
 
 ## api
 
 * `GET /api/health` — backend status and feature availability
 * `POST /api/recognize-opus` — relay a pre-encoded 16 kHz mono Ogg Opus clip (max 1 MB; 256 KB in public mode)
+* `POST /api/deep/start` — start a bounded Deep Search session token
+* `POST /api/deep/extend` — grant one-time Stage 3 extended Deep Search probes
 * `POST /api/recognize?start=0&duration=15` — transcode and recognize an uploaded audio clip *(disabled in public mode)*
-* `POST /api/url/probe` — probe media metadata for a URL *(disabled in public mode)*
-* `POST /api/url/<id>/recognize` — extract and recognize a region from a probed URL *(disabled in public mode)*
-* `GET /api/url/<id>/preview?start=0&duration=15` — stream an Ogg preview of the selected URL slice *(disabled in public mode)*
+* `POST /api/url/probe` — probe media metadata for a URL *(requires `AUDENTIFY_URL_MODE=1`)*
+* `POST /api/url/<id>/recognize` — extract and recognize a region from a probed URL *(requires `AUDENTIFY_URL_MODE=1`)*
+* `GET /api/url/<id>/preview?start=0&duration=15` — stream an Ogg preview of the selected URL slice *(requires `AUDENTIFY_URL_MODE=1`)*
+* `GET /api/url/<id>/audio?start=0&duration=90` — stream a mono 16 kHz Ogg Opus window for client-side Deep Search *(requires `AUDENTIFY_URL_MODE=1`)*
 
 ## license
 

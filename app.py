@@ -9,6 +9,10 @@ import threading
 import time
 import webbrowser
 
+from audentify.env import load_dotenv
+
+load_dotenv()
+
 from audentify.server import run_server
 
 
