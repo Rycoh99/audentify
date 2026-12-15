@@ -42,7 +42,6 @@
   };
 
   const els = {
-    stagePanel: document.querySelector(".stage-panel"),
     tabs: Array.from(document.querySelectorAll(".mode-tab")),
     controlsFile: $("controls-file"),
     controlsUrl: $("controls-url"),
@@ -112,6 +111,7 @@
     urlPreviewAudio: $("url-preview-audio"),
     // Results & History
     resultArea: $("result-area"),
+    historyPanel: $("history-panel"),
     historyCount: $("history-count"),
     historySearch: $("history-search"),
     historyList: $("history-list"),
@@ -202,6 +202,7 @@
 
   let toastTimer = null;
   function showToast(msg) {
+    (els.historyPanel.open ? els.historyPanel : document.body).append(els.toast);
     els.toast.textContent = msg;
     els.toast.classList.remove("hidden");
     clearTimeout(toastTimer);
@@ -372,9 +373,9 @@
   }
 
   function formatBytes(n) {
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} kb`;
-    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} mb`;
-    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} gb`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
   }
 
   function timeAgo(ts) {
@@ -438,10 +439,11 @@
   }
 
   function setStageState(kind) {
-    if (!els.stagePanel) return;
-    els.stagePanel.classList.toggle("state-searching", kind === "searching");
-    els.stagePanel.classList.toggle("state-matched", kind === "matched");
-    els.stagePanel.classList.toggle("state-failed", kind === "failed");
+    els.resultArea.setAttribute("aria-busy", String(kind === "searching"));
+    if ((kind === "matched" || kind === "failed") && !els.historyPanel.open) {
+      const target = els.resultArea.classList.contains("hidden") ? getWorkspaceStatusEl(state.mode) : els.resultArea;
+      target.scrollIntoView({ block: "nearest" });
+    }
   }
 
   // --- Mode switching ---
@@ -450,7 +452,10 @@
     const changed = state.mode !== mode;
     state.mode = mode;
     els.tabs.forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.mode === mode);
+      const selected = btn.dataset.mode === mode;
+      btn.classList.toggle("active", selected);
+      btn.setAttribute("aria-selected", String(selected));
+      btn.tabIndex = selected ? 0 : -1;
     });
     els.controlsFile.classList.toggle("hidden", mode !== "file");
     els.controlsUrl.classList.toggle("hidden", mode !== "url");
@@ -468,7 +473,7 @@
     const url = m.youtube_id
       ? `https://youtu.be/${encodeURIComponent(m.youtube_id)}`
       : safeYtUrl || `https://www.youtube.com/results?search_query=${q}`;
-    const label = hasDirectYt ? "YouTube ↗" : "search on YouTube ↗";
+    const label = hasDirectYt ? "YouTube" : "search on YouTube";
     const shiftBadge = shiftLabel
       ? `<span class="deep-badge muted mono">${esc(shiftLabel)}</span>`
       : "";
@@ -489,7 +494,7 @@
       .join("");
     return `
       <details class="weak-candidates">
-        <summary class="mono">weak candidates (${weakCandidates.length}) — unverified</summary>
+        <summary>unverified candidates (${weakCandidates.length})</summary>
         <div class="weak-candidates-list">${items}</div>
       </details>`;
   }
@@ -508,19 +513,14 @@
     const ytHref = top.youtube_id
       ? `https://youtu.be/${encodeURIComponent(top.youtube_id)}`
       : safeYtUrl || `https://www.youtube.com/results?search_query=${query}`;
-    const directYtHtml = ytDirect
-      ? `<a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`
-      : "";
-    const searchYtHtml = ytDirect
-      ? ""
-      : `<a class="action-link search-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`;
+
     const spHref = `https://open.spotify.com/search/${query}`;
     const scHref = `https://soundcloud.com/search?q=${query}`;
 
     const safeCover = safeHttpUrl(top.thumbnail_url);
     const coverHtml = safeCover
       ? `<img class="cover-art" src="${esc(safeCover)}" alt="cover art" referrerpolicy="no-referrer" />`
-      : `<div class="cover-art mono">no art</div>`;
+      : `<div class="cover-art mono">♫</div>`;
 
     const metaParts = [];
     if (opts.deepProbes) {
@@ -554,27 +554,25 @@
       const items = opts.altCandidates
         .map((c) => buildCandidateRowHtml(c.track, c.shift?.label || null))
         .join("");
-      altHtml = `<div class="alt-matches"><div class="alt-label">other candidates</div>${items}</div>`;
+      altHtml = `<details class="alt-matches"><summary>other candidates</summary>${items}</details>`;
     } else if (matches.length > 1) {
       const items = matches
         .slice(1)
         .map((m) => buildCandidateRowHtml(m, null))
         .join("");
-      altHtml = `<div class="alt-matches"><div class="alt-label">other candidates</div>${items}</div>`;
+      altHtml = `<details class="alt-matches"><summary>other candidates</summary>${items}</details>`;
     }
 
     const extendBarHtml = opts.canExtend
       ? `<div class="deep-extend-bar">
-          <span>unconfirmed match — check extreme pitch/speed &amp; key-locked tempo</span>
+          <span>check for more extreme changes in pitch or speed</span>
           <button type="button" id="deep-extend-btn" class="secondary-btn small">try extended search</button>
         </div>`
       : "";
 
     const weakHtml = buildWeakCandidatesHtml(opts.weakCandidates);
 
-    const kickerText = opts.kicker || "song recognized";
-    const kickerClass = opts.isPossible ? "result-kicker possible" : "result-kicker";
-    const cardClass = opts.isPossible ? "result-card possible" : "result-card";
+    const kickerText = opts.kicker || "song identified";
     const badgesHtml = Array.isArray(opts.badges)
       ? opts.badges
           .map((b) => `<span class="deep-badge mono${b.muted ? " muted" : ""}">${esc(b.text)}</span>`)
@@ -589,11 +587,11 @@
       : "";
 
     els.resultArea.innerHTML = `
-      <div class="${cardClass}">
+      <div class="result-card">
         ${coverHtml}
         <div class="result-info">
           <div class="result-kicker-row">
-            <div class="${kickerClass}">${esc(kickerText)}</div>
+            <div class="result-kicker">${esc(kickerText)}</div>
             ${badgesHtml}
           </div>
           <h3 class="result-title">
@@ -603,13 +601,9 @@
           <div class="result-meta">${metaParts.join("")}</div>
           <div class="result-actions">
             <button type="button" class="action-link" id="copy-match-btn">copy</button>
-            ${directYtHtml}
-          </div>
-          <div class="result-search-group">
-            <span class="result-search-label mono">search:</span>
-            ${searchYtHtml}
-            <a class="action-link search-link" href="${esc(scHref)}" target="_blank" rel="noopener">SoundCloud</a>
-            <a class="action-link search-link" href="${esc(spHref)}" target="_blank" rel="noopener">Spotify</a>
+            <a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">${ytDirect ? "YouTube" : "search YouTube"}</a>
+            <a class="action-link" href="${esc(scHref)}" target="_blank" rel="noopener">SoundCloud</a>
+            <a class="action-link" href="${esc(spHref)}" target="_blank" rel="noopener">Spotify</a>
           </div>
         </div>
       </div>
@@ -680,16 +674,13 @@
         <button type="button" class="workspace-status-close" aria-label="dismiss">×</button>
       </div>
     `;
-    el.classList.add("hidden");
-    void el.offsetWidth;
     el.classList.remove("hidden");
-    setStageState("failed");
-
     if (Array.isArray(opts.weakCandidates) && opts.weakCandidates.length > 0) {
       els.resultArea.innerHTML = buildWeakCandidatesHtml(opts.weakCandidates);
       els.resultArea.classList.remove("hidden");
     }
 
+    setStageState("failed");
     el.querySelector('[data-status-action="extend"]')?.addEventListener("click", () => {
       opts.onExtend();
     });
@@ -709,11 +700,8 @@
   function renderError(msg) {
     els.resultArea.innerHTML = `
       <div class="result-card error">
-        <div class="cover-art mono">err</div>
-        <div class="result-info">
-          <h3 class="result-title" style="font-size:1.18rem">recognition error</h3>
-          <div class="result-artist" style="font-size:0.96rem;color:#ffb4be">${esc(msg)}</div>
-        </div>
+        <h3>something went wrong</h3>
+        <p>${esc(msg)}</p>
       </div>
     `;
     els.resultArea.classList.remove("hidden");
@@ -727,7 +715,11 @@
 
   function syncDurationPills(pills, duration) {
     const rounded = Math.round(duration);
-    pills.forEach((p) => p.classList.toggle("active", Number(p.dataset.sec) === rounded));
+    pills.forEach((p) => {
+      const selected = Number(p.dataset.sec) === rounded;
+      p.classList.toggle("active", selected);
+      p.setAttribute("aria-pressed", String(selected));
+    });
   }
 
   function computeDurationFromEnd(rawValue, currentStart, totalDur) {
@@ -945,27 +937,28 @@
     const winParts = Array.isArray(windows) && windows.length > 1
       ? windows.slice(0, 3).map((w) => `${w.label} ${formatTime(w.startSec)}`)
       : [];
-    const winHtml = winParts.length
-      ? `<div class="deep-progress-windows mono">windows: ${esc(winParts.join(" · "))}</div>`
-      : "";
-
-    el.innerHTML = `
-      <div class="deep-progress-head">
-        <span class="deep-progress-label">${esc(statusText)}</span>
-        <div class="deep-progress-right">
-          <span class="deep-probe-count mono">${esc(probesUsed)} / ${esc(maxProbes)} probes</span>
-          <button type="button" class="ghost-btn small" data-deep-stop>stop</button>
+    // Keep the Stop button mounted and focused as the probe count changes.
+    const starting = el.classList.contains("hidden");
+    if (starting) {
+      el.innerHTML = `
+        <div class="deep-progress-head">
+          <span class="deep-progress-label"></span>
+          <div class="deep-progress-right">
+            <span class="deep-probe-count mono"></span>
+            <button type="button" class="secondary-btn small" data-deep-stop>stop</button>
+          </div>
         </div>
-      </div>
-      <div class="progress-track">
-        <div class="progress-bar deep-progress-bar" style="width:${pct}%"></div>
-      </div>
-      ${winHtml}
-    `;
-    el.classList.remove("hidden");
-    el.querySelector("[data-deep-stop]")?.addEventListener("click", () => {
-      cancelActiveDeepSearch();
-    });
+        <div class="progress-track"><div class="progress-bar"></div></div>
+        <div class="deep-progress-windows mono"></div>
+      `;
+      el.querySelector("[data-deep-stop]").addEventListener("click", cancelActiveDeepSearch);
+      el.classList.remove("hidden");
+    }
+    el.querySelector(".deep-progress-label").textContent = statusText;
+    el.querySelector(".deep-probe-count").textContent = `${probesUsed} / ${maxProbes} probes`;
+    el.querySelector(".progress-bar").style.width = `${pct}%`;
+    el.querySelector(".deep-progress-windows").textContent = winParts.join(" · ");
+    if (starting) el.scrollIntoView({ block: "nearest" });
   }
 
   function clearDeepSession() {
@@ -1019,8 +1012,7 @@
         extraMeta,
         {
           copyFilename: meta.copyFilename || null,
-          kicker: isPossible ? "possible match" : "song recognized",
-          isPossible,
+          kicker: isPossible ? "possible match" : "song identified",
           badges,
           deepProbes: summary.probesUsed,
           altCandidates: otherCandidates,
@@ -1346,11 +1338,11 @@
     }
     els.trackSelectorWrap.classList.remove("hidden");
     els.trackCountBadge.textContent =
-      tracks.length === 1 ? "1 audio track" : `${tracks.length} tracks (multi-track)`;
+      tracks.length === 1 ? "audio track details" : `audio track ${state.mediaTrackIdx + 1} of ${tracks.length}`;
     els.trackList.innerHTML = tracks
       .map(
         (t) => `
-        <button type="button" class="track-chip ${t.audio_index === state.mediaTrackIdx ? "active" : ""}" data-track="${t.audio_index}">
+        <button type="button" class="track-chip ${t.audio_index === state.mediaTrackIdx ? "active" : ""}" aria-pressed="${t.audio_index === state.mediaTrackIdx}" data-track="${t.audio_index}">
           ${esc(t.label)}
         </button>`
       )
@@ -1504,8 +1496,8 @@
     if (info.duration) parts.push(formatTime(info.duration));
     parts.push(formatBytes(file.size));
     if (info.has_video) parts.push(`video (${(info.video_codec || "video").toLowerCase()})`);
-    parts.push(`${info.audio_tracks.length} audio track${info.audio_tracks.length === 1 ? "" : "s"}`);
 
+    els.trackSelectorWrap.open = false;
     els.mediaFilename.textContent = file.name;
     els.mediaMeta.textContent = parts.join(" · ");
     els.fileDropzone.classList.add("hidden");
@@ -1605,7 +1597,7 @@
     state.fileRecognizing = true;
     setStageState("searching");
     syncFileRecognizeButton();
-    els.fileRecognizeBtn.textContent = "slicing locally…";
+    els.fileRecognizeBtn.textContent = "preparing clip…";
     try {
       if (state.workerNeedsMount) {
         await callWorker("probe", { file });
@@ -1617,7 +1609,7 @@
         track: state.mediaTrackIdx,
       });
 
-      els.fileRecognizeBtn.textContent = "matching…";
+      els.fileRecognizeBtn.textContent = "listening…";
       const resp = await fetch("/api/recognize-opus", {
         method: "POST",
         headers: { "Content-Type": "audio/ogg" },
@@ -1650,7 +1642,7 @@
       renderError(err.message);
     } finally {
       state.fileRecognizing = false;
-      els.fileRecognizeBtn.textContent = "recognize selection";
+      els.fileRecognizeBtn.textContent = "identify song";
       syncFileRecognizeButton();
     }
   }
@@ -1723,7 +1715,7 @@
     els.urlOpenLink.href = safeHttpUrl(url) || safeHttpUrl(state.urlSession.webpage_url) || "#";
     updateUrlTimeline();
     if (showFeedback) {
-      showToast(`jumped to url timestamp ${formatTime(state.urlStart)}`);
+      showToast(`jumped to ${formatTime(state.urlStart)}`);
     }
     return true;
   }
@@ -1750,7 +1742,7 @@
         body: JSON.stringify({ url }),
       });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.error || `failed to load url (${resp.status})`);
+      if (!resp.ok) throw new Error(data.error || `failed to load URL (${resp.status})`);
 
       state.urlSession = data;
       state.urlStart = data.initial_start || 0;
@@ -1768,6 +1760,7 @@
         els.urlThumb.classList.add("hidden");
       }
 
+      els.urlChaptersWrap.open = false;
       const chapters = data.chapters || [];
       if (chapters.length > 0) {
         els.urlChaptersWrap.classList.remove("hidden");
@@ -1789,20 +1782,20 @@
       setStageState("");
       updateUrlTimeline();
       if (data.initial_start > 0) {
-        showToast(`jumped to url timestamp ${formatTime(data.initial_start)}`);
+        showToast(`jumped to ${formatTime(data.initial_start)}`);
       }
     } catch (err) {
       renderError(err.message);
     } finally {
       els.urlProbeBtn.disabled = false;
-      els.urlProbeBtn.textContent = "load url";
+      els.urlProbeBtn.textContent = "load URL";
     }
   }
 
   async function previewUrlSlice() {
     if (!state.urlSession) return;
     els.urlPreviewBtn.disabled = true;
-    els.urlPreviewBtn.textContent = "fetching slice…";
+    els.urlPreviewBtn.textContent = "loading…";
     try {
       const params = new URLSearchParams({
         start: String(state.urlStart.toFixed(1)),
@@ -1823,7 +1816,7 @@
       renderError(err.message);
     } finally {
       els.urlPreviewBtn.disabled = false;
-      els.urlPreviewBtn.textContent = "preview slice";
+      els.urlPreviewBtn.textContent = "preview";
     }
   }
 
@@ -1835,7 +1828,7 @@
     setStageState("searching");
     state.urlRecognizing = true;
     syncUrlActionButtons();
-    els.urlRecognizeBtn.textContent = "recognizing…";
+    els.urlRecognizeBtn.textContent = "listening…";
     try {
       const resp = await fetch(`/api/url/${encodeURIComponent(sess.url_id)}/recognize`, {
         method: "POST",
@@ -1870,7 +1863,7 @@
       renderError(err.message);
     } finally {
       state.urlRecognizing = false;
-      els.urlRecognizeBtn.textContent = "recognize region";
+      els.urlRecognizeBtn.textContent = "identify song";
       syncUrlActionButtons();
     }
   }
@@ -1920,7 +1913,13 @@
   }
 
   function renderHistory() {
+    $("history-tools").hidden = !state.history.length;
+    if (!state.history.length) {
+      state.historyQuery = "";
+      els.historySearch.value = "";
+    }
     els.historyCount.textContent = String(state.history.length);
+    if (!els.historyPanel.open) return;
     const q = state.historyQuery.trim().toLowerCase();
     const filtered = q
       ? state.history.filter((item) =>
@@ -1932,7 +1931,7 @@
 
     if (!filtered.length) {
       els.historyList.innerHTML = `<div class="history-empty">${
-        state.history.length ? "no matches match your filter" : "no matches recorded yet"
+        state.history.length ? "no matches for this search" : "songs you identify will appear here"
       }</div>`;
       return;
     }
@@ -1940,8 +1939,8 @@
       .map((item) => {
         const safeThumb = safeHttpUrl(item.thumbnail_url);
         const thumb = safeThumb
-          ? `<img class="history-thumb" src="${esc(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
-          : `<div class="history-thumb mono">--</div>`;
+          ? `<img loading="lazy" class="history-thumb" src="${esc(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
+          : `<div class="history-thumb mono">♫</div>`;
         const fileSrc = parseFileSource(item.source || "");
         const subHtml = fileSrc
           ? `<span class="history-sub-prefix">${esc(timeAgo(item.timestamp))} · </span><button type="button" class="copy-trigger history-file-copy" data-action="copy-file" data-filename="${esc(fileSrc.filename)}" data-hint="click to copy filename" aria-label="click to copy filename"><span class="copy-trigger-label">file:${esc(fileSrc.filename)}</span></button>${fileSrc.rest ? `<span class="history-sub-rest">${esc(fileSrc.rest)}</span>` : ""}`
@@ -1950,13 +1949,13 @@
           <div class="history-item" data-id="${esc(item.id)}">
             ${thumb}
             <div class="history-text">
-              <div class="history-title">${esc(item.title)}</div>
+              <button type="button" class="history-title">${esc(item.title)}</button>
               <div class="history-artist">${esc(item.artist)}</div>
               <div class="history-sub">${subHtml}</div>
             </div>
             <div class="history-btns">
               <button class="mini-btn" title="copy" data-action="copy">copy</button>
-              <button class="mini-btn" title="delete" data-action="delete">×</button>
+              <button class="mini-btn" aria-label="delete match" data-action="delete">×</button>
             </div>
           </div>`;
       })
@@ -2018,7 +2017,24 @@
 
   // --- Event Wiring ---
 
-  els.tabs.forEach((btn) => btn.addEventListener("click", () => setMode(btn.dataset.mode)));
+  els.tabs.forEach((btn) => {
+    btn.addEventListener("click", () => setMode(btn.dataset.mode));
+    btn.addEventListener("keydown", (event) => {
+      const tabs = els.tabs.filter((tab) => !tab.disabled);
+      const index = tabs.indexOf(btn);
+      let next;
+      switch (event.key) {
+        case "ArrowLeft": next = tabs[(index + tabs.length - 1) % tabs.length]; break;
+        case "ArrowRight": next = tabs[(index + 1) % tabs.length]; break;
+        case "Home": next = tabs[0]; break;
+        case "End": next = tabs[tabs.length - 1]; break;
+        default: return;
+      }
+      event.preventDefault();
+      setMode(next.dataset.mode);
+      next.focus();
+    });
+  });
 
   els.fileDropzone.addEventListener("click", () => els.fileInput.click());
   els.changeFileBtn.addEventListener("click", () => els.fileInput.click());
@@ -2116,7 +2132,6 @@
   els.fileDurPills.forEach((pill) => {
     pill.addEventListener("click", () => {
       state.mediaDuration = Number(pill.dataset.sec);
-      els.fileDurPills.forEach((p) => p.classList.toggle("active", p === pill));
       clearStaleRecognition("file");
       updateFileTimeline();
     });
@@ -2148,20 +2163,6 @@
     updateUrlTimeline();
   });
 
-  els.urlChaptersWrap.addEventListener(
-    "wheel",
-    (e) => {
-      if (els.urlChapters.scrollWidth <= els.urlChapters.clientWidth) return;
-      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-      e.preventDefault();
-      let delta = e.deltaY;
-      if (e.deltaMode === 1) delta *= 32;
-      else if (e.deltaMode === 2) delta *= els.urlChapters.clientWidth;
-      els.urlChapters.scrollLeft += delta;
-    },
-    { passive: false }
-  );
-
   wireTimelineScrubber(els.urlTimeline, els.urlTimelineWindow, {
     getTotal: () => state.urlSession?.duration || 0,
     getStart: () => state.urlStart,
@@ -2190,7 +2191,6 @@
   els.urlDurPills.forEach((pill) => {
     pill.addEventListener("click", () => {
       state.urlDuration = Number(pill.dataset.sec);
-      els.urlDurPills.forEach((p) => p.classList.toggle("active", p === pill));
       clearStaleRecognition("url");
       updateUrlTimeline();
     });
@@ -2227,6 +2227,18 @@
   });
 
   // History controls
+  $("history-btn").addEventListener("click", () => {
+    els.historyPanel.showModal();
+    renderHistory();
+  });
+  els.historyPanel.addEventListener("click", (event) => {
+    if (event.target !== els.historyPanel) return;
+    const rect = els.historyPanel.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) {
+      els.historyPanel.close();
+    }
+  });
   els.historySearch.addEventListener("input", () => {
     state.historyQuery = els.historySearch.value;
     renderHistory();
@@ -2259,14 +2271,16 @@
       return;
     }
 
+    els.historyPanel.close();
+    clearWorkspaceStatus(state.mode);
     renderMatch({ matches: [item] }, item.source || "");
+    els.resultArea.focus();
   });
 
   // Keyboard shortcut: Space to play/pause preview
   window.addEventListener("keydown", (e) => {
-    if (e.code !== "Space") return;
-    const tag = document.activeElement?.tagName;
-    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    if (e.code !== "Space" || els.historyPanel.open) return;
+    if (document.activeElement?.matches("input, select, textarea, button, summary, audio, video")) return;
     if (state.mode === "file" && state.mediaInfo) {
       const player = getActiveMediaPlayer();
       if (player) {

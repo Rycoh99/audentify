@@ -149,7 +149,8 @@
     els.mainView.classList.toggle("hidden", isSettings);
     els.settingsView.classList.toggle("hidden", !isSettings);
     els.settingsToggleBtn.classList.toggle("active", isSettings);
-    els.settingsToggleBtn.textContent = isSettings ? "back" : "settings";
+    els.settingsToggleBtn.setAttribute("aria-expanded", String(isSettings));
+    els.settingsToggleBtn.querySelector("span").textContent = isSettings ? "back" : "settings";
   }
 
   function setTab(tab) {
@@ -158,9 +159,11 @@
       const active = btn.dataset.tab === tab;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
     });
     els.panelListen.classList.toggle("hidden", tab !== "listen");
     els.panelHistory.classList.toggle("hidden", tab !== "history");
+    if (tab === "history") renderHistory();
   }
 
   // --- Rendering ---
@@ -196,14 +199,21 @@
     els.listenSummary.textContent = parts.join(" · ");
 
     els.serverUrlInput.value = s.serverUrl;
-    els.durPills.forEach((p) => p.classList.toggle("active", Number(p.dataset.sec) === s.clipDuration));
+    els.durPills.forEach((p) => {
+      const selected = Number(p.dataset.sec) === s.clipDuration;
+      p.classList.toggle("active", selected);
+      p.setAttribute("aria-pressed", String(selected));
+    });
+    $("early-match-note").textContent = s.clipDuration < 10
+      ? "available for clips of 12s or longer"
+      : "check for a match after 6s while listening";
     els.earlyMatchToggle.checked = Boolean(s.earlyMatch);
     els.autoListenToggle.checked = Boolean(s.autoListen);
   }
 
   function renderHealth() {
     const h = state.health;
-    els.serverHealthDetail.classList.remove("ok", "err");
+    $("server-status").textContent = !h ? "checking…" : h.ok ? "connected" : "unreachable";
 
     if (!h) {
       els.serverHealthDetail.textContent = "checking server…";
@@ -212,12 +222,10 @@
     }
 
     if (h.ok) {
-      els.serverHealthDetail.classList.add("ok");
       els.serverHealthDetail.textContent = h.public_mode
         ? `connected · ${h.serverUrl} (public mode)`
-        : `connected · ${h.serverUrl}${h.url_mode ? " (url mode enabled)" : ""}`;
+        : `connected · ${h.serverUrl}${h.url_mode ? " (URL mode enabled)" : ""}`;
     } else {
-      els.serverHealthDetail.classList.add("err");
       els.serverHealthDetail.textContent = `unreachable · ${h.serverUrl} (${h.error || "error"})`;
     }
     updateWebHandoff();
@@ -225,9 +233,9 @@
 
   function updateWebHandoff() {
     const canUrlHandoff = Boolean(state.health?.ok && state.health?.url_mode && isHttpUrl(state.activeTab?.url));
-    els.webHandoffBtn.textContent = canUrlHandoff
-      ? "open tab url in audentify ↗"
-      : "open audentify web app ↗";
+    els.webHandoffBtn.querySelector("span").textContent = canUrlHandoff
+      ? "open tab URL in web app"
+      : "open web app";
     els.webHandoffBtn.dataset.mode = canUrlHandoff ? "url" : "home";
   }
 
@@ -257,19 +265,13 @@
     const ytHref = top.youtube_id
       ? `https://youtu.be/${encodeURIComponent(top.youtube_id)}`
       : safeYtUrl || `https://www.youtube.com/results?search_query=${query}`;
-    const directYtHtml = ytDirect
-      ? `<a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`
-      : "";
-    const searchYtHtml = ytDirect
-      ? ""
-      : `<a class="action-link search-link" href="${esc(ytHref)}" target="_blank" rel="noopener">YouTube</a>`;
     const spHref = `https://open.spotify.com/search/${query}`;
     const scHref = `https://soundcloud.com/search?q=${query}`;
 
     const safeCover = safeHttpUrl(top.thumbnail_url);
     const coverHtml = safeCover
       ? `<img class="cover-art" src="${esc(safeCover)}" alt="cover art" referrerpolicy="no-referrer" />`
-      : `<div class="cover-art mono">no art</div>`;
+      : `<div class="cover-art" aria-hidden="true">♫</div>`;
 
     const metaParts = [];
     if (result.clip_s) metaParts.push(`<span class="mono">listened for ${esc(Math.round(result.clip_s))}s</span>`);
@@ -279,8 +281,8 @@
     const kicker = fromHistory
       ? "from history"
       : result.early
-        ? "song recognized · quick match"
-        : "song recognized";
+        ? "song identified · quick match"
+        : "song identified";
 
     let altHtml = "";
     if (matches.length > 1) {
@@ -293,7 +295,7 @@
           const url = m.youtube_id
             ? `https://youtu.be/${encodeURIComponent(m.youtube_id)}`
             : altSafeYt || `https://www.youtube.com/results?search_query=${q}`;
-          const label = hasDirectYt ? "YouTube ↗" : "search on YouTube ↗";
+          const label = hasDirectYt ? "YouTube" : "search YouTube";
           return `
             <div class="alt-item">
               <span class="alt-item-text"><strong>${esc(m.title)}</strong>${m.artist ? ` — ${esc(m.artist)}` : ""}</span>
@@ -301,7 +303,7 @@
             </div>`;
         })
         .join("");
-      altHtml = `<div class="alt-matches"><div class="alt-label">other candidates</div>${items}</div>`;
+      altHtml = `<details class="alt-matches"><summary>other candidates</summary>${items}</details>`;
     }
 
     els.resultArea.innerHTML = `
@@ -320,17 +322,13 @@
               ? `<div class="result-artist"><button type="button" class="copy-trigger" id="copy-artist-btn" title="click to copy artist">${esc(top.artist)}</button></div>`
               : ""
           }
-          ${metaParts.length ? `<div class="result-meta">${metaParts.join("")}</div>` : ""}
-          <div class="result-actions">
-            <button type="button" class="action-link" id="copy-match-btn">copy</button>
-            ${directYtHtml}
-          </div>
-          <div class="result-search-group">
-            <span class="result-search-label mono">search:</span>
-            ${searchYtHtml}
-            <a class="action-link search-link" href="${esc(scHref)}" target="_blank" rel="noopener">SoundCloud</a>
-            <a class="action-link search-link" href="${esc(spHref)}" target="_blank" rel="noopener">Spotify</a>
-          </div>
+        </div>
+        ${metaParts.length ? `<div class="result-meta">${metaParts.join("")}</div>` : ""}
+        <div class="result-actions">
+          <button type="button" class="action-link" id="copy-match-btn">copy</button>
+          <a class="action-link" href="${esc(ytHref)}" target="_blank" rel="noopener">${ytDirect ? "YouTube" : "search YouTube"}</a>
+          <a class="action-link" href="${esc(scHref)}" target="_blank" rel="noopener">SoundCloud</a>
+          <a class="action-link" href="${esc(spHref)}" target="_blank" rel="noopener">Spotify</a>
         </div>
       </div>
       ${altHtml}
@@ -371,15 +369,12 @@
 
   function renderError(msg) {
     els.resultArea.innerHTML = `
-      <div class="result-card error">
-        <div class="cover-art mono">err</div>
-        <div class="result-info">
-          <div class="result-kicker-row">
-            <span class="result-kicker" style="color:var(--red)">recognition error</span>
-            <button type="button" class="result-dismiss" id="dismiss-result-btn" title="dismiss" aria-label="dismiss">×</button>
-          </div>
-          <div class="result-artist" style="color:#ffb4be;margin-top:4px">${esc(msg)}</div>
+      <div class="workspace-status">
+        <div>
+          <span class="workspace-status-label">recognition error</span>
+          <span class="workspace-status-hint">${esc(msg)}</span>
         </div>
+        <button type="button" class="result-dismiss" id="dismiss-result-btn" aria-label="dismiss">×</button>
       </div>
     `;
     els.resultArea.classList.remove("hidden");
@@ -467,6 +462,13 @@
 
   function renderHistory() {
     els.historyCount.textContent = String(state.history.length);
+    els.historyCount.hidden = !state.history.length;
+    if (state.tab !== "history") return;
+    $("history-toolbar").hidden = !state.history.length;
+    if (!state.history.length) {
+      state.historyQuery = "";
+      els.historySearch.value = "";
+    }
     const q = state.historyQuery.trim().toLowerCase();
     const filtered = q
       ? state.history.filter((item) =>
@@ -478,7 +480,7 @@
 
     if (!filtered.length) {
       els.historyList.innerHTML = `<div class="history-empty">${
-        state.history.length ? "no matches match your filter" : "no matches recorded yet"
+        state.history.length ? "no matches for this search" : "songs you identify will appear here"
       }</div>`;
       return;
     }
@@ -487,19 +489,19 @@
       .map((item) => {
         const safeThumb = safeHttpUrl(item.thumbnail_url);
         const thumb = safeThumb
-          ? `<img class="history-thumb" src="${esc(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
-          : `<div class="history-thumb mono">--</div>`;
+          ? `<img loading="lazy" class="history-thumb" src="${esc(safeThumb)}" alt="" referrerpolicy="no-referrer" />`
+          : `<div class="history-thumb" aria-hidden="true">♫</div>`;
         return `
           <div class="history-item" data-id="${esc(item.id)}">
             ${thumb}
             <div class="history-text">
-              <div class="history-title">${esc(item.title)}</div>
+              <button type="button" class="history-title">${esc(item.title)}</button>
               <div class="history-artist">${esc(item.artist || "")}</div>
               <div class="history-sub">${esc(timeAgo(item.timestamp))}${item.source ? ` · ${esc(item.source)}` : ""}</div>
             </div>
             <div class="history-btns">
               <button type="button" class="mini-btn" data-action="copy" title="copy">copy</button>
-              <button type="button" class="mini-btn" data-action="delete" title="delete">×</button>
+              <button type="button" class="mini-btn" data-action="delete" aria-label="delete match">×</button>
             </div>
           </div>`;
       })
@@ -525,7 +527,7 @@
 
   async function ensureHostPermissionFor(urlStr, { prompt = true } = {}) {
     const parsed = parseHostPattern(urlStr);
-    if (!parsed) return { ok: false, error: "enter a valid http:// or https:// url" };
+    if (!parsed) return { ok: false, error: "enter a valid http:// or https:// URL" };
 
     // In Firefox, calling `await permissions.contains()` before `permissions.request()`
     // drops the user-input gesture token and throws "permissions.request may only be
@@ -580,7 +582,7 @@
   async function saveServerUrl(rawUrl) {
     const parsed = parseHostPattern(rawUrl);
     if (!parsed) {
-      showToast("enter a valid http:// or https:// url");
+      showToast("enter a valid http:// or https:// URL");
       return;
     }
     // Stage pending URL without awaiting so the user-input gesture stays intact
@@ -601,7 +603,7 @@
     if (resp?.settings) {
       state.settings = resp.settings;
       renderSettingsSummary();
-      showToast("server url saved");
+      showToast("server URL saved");
       await refreshHealth(state.settings.serverUrl);
     }
   }
@@ -614,6 +616,15 @@
 
   els.modeTabs.forEach((btn) => {
     btn.addEventListener("click", () => setTab(btn.dataset.tab));
+    btn.addEventListener("keydown", (event) => {
+      const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+      if (!keys.includes(event.key)) return;
+      event.preventDefault();
+      const first = event.key === "Home" || (event.key !== "End" && btn.dataset.tab === "history");
+      const next = first ? $("listen-tab") : $("history-tab");
+      setTab(next.dataset.tab);
+      next.focus();
+    });
   });
 
   els.listenBtn.addEventListener("click", () => startListen({ fromUserGesture: true }));
@@ -687,6 +698,7 @@
     };
     setTab("listen");
     renderSession();
+    $("listen-tab").focus();
   });
 
   els.serverForm.addEventListener("submit", (e) => {
