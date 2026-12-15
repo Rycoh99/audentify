@@ -6,6 +6,7 @@ import os
 import struct
 import subprocess
 import tempfile
+import time
 import zlib
 from abc import ABC, abstractmethod
 from contextlib import ExitStack
@@ -16,6 +17,9 @@ from urllib.parse import urlsplit
 ALLOWED_PROXY_SCHEMES = ("http", "https", "socks4", "socks4a", "socks5", "socks5h")
 
 MAX_DECOMPRESSED_FRAME_BYTES = 4 * 1024 * 1024
+TRANSIENT_GRPC_STATUSES = frozenset({4, 8, 13, 14})
+SHORT_CLIP_NO_RETRY_S = 2.5
+SHORT_CLIP_HINT_S = 3.5
 
 ENDPOINT = (
     "https://speechs3proto2-pa.googleapis.com/"
@@ -54,6 +58,7 @@ class RecognitionResult:
     matches: list[TrackMatch]
     grpc_status: int = 0
     grpc_message: str = ""
+    grpc_hint: str | None = None
     backend: str = "google_sound_search"
 
     @property
@@ -61,13 +66,16 @@ class RecognitionResult:
         return len(self.matches) > 0
 
     def to_dict(self) -> dict:
-        return {
+        out = {
             "matched": self.matched,
             "matches": [m.to_dict() for m in self.matches],
             "grpc_status": self.grpc_status,
             "grpc_message": self.grpc_message,
             "backend": self.backend,
         }
+        if self.grpc_hint:
+            out["grpc_hint"] = self.grpc_hint
+        return out
 
 
 class Recognizer(ABC):
@@ -338,6 +346,56 @@ def parse_s3_response(resp_bytes: bytes) -> list[TrackMatch]:
     return matches
 
 
+def _ogg_opus_duration_seconds(ogg_bytes: bytes) -> float | None:
+    """Estimate Ogg Opus duration from page granule positions (48 kHz samples)."""
+    if len(ogg_bytes) < 27 or ogg_bytes[:4] != b"OggS":
+        return None
+    idx = 0
+    total_len = len(ogg_bytes)
+    pre_skip = 312
+    max_granule = 0
+    saw_granule = False
+    pages = 0
+    while idx + 27 <= total_len and pages < 20000:
+        if ogg_bytes[idx : idx + 4] != b"OggS":
+            break
+        n_segs = ogg_bytes[idx + 26]
+        seg_start = idx + 27
+        seg_end = seg_start + n_segs
+        if seg_end > total_len:
+            break
+        body_len = sum(ogg_bytes[seg_start:seg_end])
+        body_end = seg_end + body_len
+        if body_end > total_len:
+            break
+        if pages == 0 and body_len >= 19 and ogg_bytes[seg_end : seg_end + 8] == b"OpusHead":
+            pre_skip = struct.unpack_from("<H", ogg_bytes, seg_end + 10)[0]
+        granule = struct.unpack_from("<Q", ogg_bytes, idx + 6)[0]
+        if granule != 0xFFFFFFFFFFFFFFFF and granule > 0:
+            saw_granule = True
+            if granule > max_granule:
+                max_granule = granule
+        idx = body_end
+        pages += 1
+    if not saw_granule:
+        return None
+    return max(0.0, (max_granule - pre_skip) / 48000.0)
+
+
+def format_grpc_hint(grpc_status: int, grpc_message: str = "", clip_s: float | None = None) -> str:
+    """Return a clean user-facing hint for a non-zero Google S3 gRPC status."""
+    if grpc_status == 13:
+        if clip_s is not None and clip_s < SHORT_CLIP_HINT_S:
+            return "audio clip may be too short for recognition — try selecting at least 5–8 seconds of audio"
+        return "recognition service returned an internal error — please try again or use a slightly longer clip"
+    if grpc_status in (4, 14):
+        return "recognition service is temporarily unavailable — please try again"
+    if grpc_status == 8:
+        return "recognition service is busy — please try again in a moment"
+    suffix = f": {grpc_message}" if grpc_message else ""
+    return f"Google Sound Search error {grpc_status}{suffix}"
+
+
 def _validate_proxy_url(proxy: str | None) -> str | None:
     if not proxy:
         return None
@@ -402,12 +460,7 @@ class GoogleSoundSearchRecognizer(Recognizer):
         )
         self.proxy = _validate_proxy_url(raw_proxy)
 
-    def recognize_ogg_opus(self, ogg_bytes: bytes, timeout: int = 30) -> RecognitionResult:
-        if not ogg_bytes:
-            return RecognitionResult(matches=[], grpc_status=0, backend=self.name)
-
-        # Stream the audio payload via stdin so user audio stays in RAM and never touches disk
-        payload = build_s3_request(ogg_bytes, locale=self.locale, country=self.country)
+    def _recognize_payload_once(self, payload: bytes, timeout: int = 30) -> tuple[int, str, bytes]:
         with ExitStack() as stack:
             hdr_f = stack.enter_context(tempfile.NamedTemporaryFile(suffix=".hdr.txt"))
             cmd = [
@@ -455,11 +508,44 @@ class GoogleSoundSearchRecognizer(Recognizer):
                     grpc_msg = line.split(":", 1)[1].strip()
             resp_bytes = res.stdout
 
+        return grpc_status, grpc_msg, resp_bytes
+
+    def recognize_ogg_opus(
+        self,
+        ogg_bytes: bytes,
+        timeout: int = 30,
+        max_retries: int = 1,
+        retry_delay: float = 0.35,
+    ) -> RecognitionResult:
+        if not ogg_bytes:
+            return RecognitionResult(matches=[], grpc_status=0, backend=self.name)
+
+        # Stream the audio payload via stdin so user audio stays in RAM and never touches disk
+        payload = build_s3_request(ogg_bytes, locale=self.locale, country=self.country)
+        clip_s = _ogg_opus_duration_seconds(ogg_bytes)
+
+        grpc_status = -1
+        grpc_msg = ""
+        resp_bytes = b""
+        attempts = max(1, 1 + max(0, int(max_retries)))
+        for attempt in range(attempts):
+            grpc_status, grpc_msg, resp_bytes = self._recognize_payload_once(payload, timeout=timeout)
+            if grpc_status in (0, -1):
+                break
+            # Skip retrying obviously too-short clips where S3 consistently returns INTERNAL (13)
+            if grpc_status == 13 and clip_s is not None and clip_s < SHORT_CLIP_NO_RETRY_S:
+                break
+            if grpc_status not in TRANSIENT_GRPC_STATUSES or attempt + 1 >= attempts:
+                break
+            if retry_delay > 0:
+                time.sleep(retry_delay)
+
         if grpc_status not in (0, -1):
             return RecognitionResult(
                 matches=[],
                 grpc_status=grpc_status,
                 grpc_message=grpc_msg,
+                grpc_hint=format_grpc_hint(grpc_status, grpc_msg, clip_s=clip_s),
                 backend=self.name,
             )
 

@@ -244,12 +244,35 @@
 
   function renderTabBar() {
     const s = state.session;
-    const activeCapture = s && ["starting", "listening", "recognizing"].includes(s.status);
+    const activeCapture = s && ["starting", "listening", "recognizing", "deep_searching"].includes(s.status);
     const title = activeCapture
       ? s.tabTitle || s.tabUrl || "active tab"
       : state.activeTab?.title || state.activeTab?.url || "no active tab";
     els.tabTitle.textContent = title;
     els.tabTitle.title = title;
+  }
+
+  function renderWeakCandidatesHtml(list) {
+    if (!Array.isArray(list) || !list.length) return "";
+    const items = list
+      .slice(0, 5)
+      .map((c) => {
+        const q = encodeURIComponent(`${c.artist || ""} ${c.title || ""}`.trim());
+        const safeYt = safeHttpUrl(c.youtube_url);
+        const hasDirectYt = Boolean(c.youtube_id || safeYt);
+        const url = c.youtube_id
+          ? `https://youtu.be/${encodeURIComponent(c.youtube_id)}`
+          : safeYt || `https://www.youtube.com/results?search_query=${q}`;
+        const label = hasDirectYt ? "YouTube" : "search YouTube";
+        const meta = c.shiftLabel ? `<span class="alt-item-meta mono">${esc(c.shiftLabel)}</span>` : "";
+        return `
+          <div class="alt-item">
+            <span class="alt-item-text"><strong>${esc(c.title)}</strong>${c.artist ? ` — ${esc(c.artist)}` : ""}${meta}</span>
+            <a class="action-link" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>
+          </div>`;
+      })
+      .join("");
+    return `<details class="alt-matches"><summary>weak candidates (${list.length}) — unverified</summary>${items}</details>`;
   }
 
   function renderMatchCard(result, { fromHistory = false } = {}) {
@@ -278,14 +301,25 @@
 
     const metaParts = [];
     if (result.clip_s) metaParts.push(`<span class="mono">listened for ${esc(Math.round(result.clip_s))}s</span>`);
+    if (result.deep && result.deepProbes) {
+      metaParts.push(`<span class="mono">deep search · ${esc(result.deepProbes)} probes</span>`);
+    }
     if (result.elapsed_s) metaParts.push(`<span class="mono">matched in ${esc(result.elapsed_s)}s</span>`);
     if (fromHistory && result.source) metaParts.push(`<span>${esc(result.source)}</span>`);
 
     const kicker = fromHistory
       ? "from history"
-      : result.early
-        ? "song identified · quick match"
-        : "song identified";
+      : result.isPossible
+        ? "possible match"
+        : result.deep
+          ? "song identified · deep search"
+          : result.early
+            ? "song identified · quick match"
+            : "song identified";
+
+    const shiftBadgeHtml = result.shiftLabel
+      ? `<span class="deep-shift-badge mono">${esc(result.shiftLabel)}</span>`
+      : "";
 
     let altHtml = "";
     if (matches.length > 1) {
@@ -309,12 +343,21 @@
       altHtml = `<details class="alt-matches"><summary>other candidates</summary>${items}</details>`;
     }
 
+    const canExtend = Boolean(!fromHistory && result.isPossible && result.canExtend && state.session?.hasCachedAudio);
+    const extendHtml = canExtend
+      ? `<div class="result-extend-row"><button type="button" class="secondary-btn" id="deep-extend-btn">try extended search</button></div>`
+      : "";
+    const weakHtml = !fromHistory ? renderWeakCandidatesHtml(result.weakCandidates) : "";
+
     els.resultArea.innerHTML = `
       <div class="result-card">
         ${coverHtml}
         <div class="result-info">
           <div class="result-kicker-row">
-            <span class="result-kicker">${esc(kicker)}</span>
+            <span class="result-kicker-group">
+              <span class="result-kicker">${esc(kicker)}</span>
+              ${shiftBadgeHtml}
+            </span>
             <button type="button" class="result-dismiss" id="dismiss-result-btn" title="dismiss" aria-label="dismiss">×</button>
           </div>
           <h3 class="result-title">
@@ -334,13 +377,16 @@
           <a class="action-link" href="${esc(spHref)}" target="_blank" rel="noopener">Spotify</a>
         </div>
       </div>
+      ${extendHtml}
       ${altHtml}
+      ${weakHtml}
     `;
     els.resultArea.classList.remove("hidden");
 
     $("copy-match-btn")?.addEventListener("click", () => copyText(fullLabel));
     $("copy-title-btn")?.addEventListener("click", () => copyText(fullLabel));
     $("copy-artist-btn")?.addEventListener("click", () => copyText(top.artist));
+    $("deep-extend-btn")?.addEventListener("click", startExtendedDeepSearch);
     $("dismiss-result-btn")?.addEventListener("click", async () => {
       state.selectedHistoryResult = null;
       const resp = await sendBg({ type: "CLEAR_RESULT" });
@@ -350,19 +396,44 @@
   }
 
   function renderNoMatch(result) {
-    const hintHtml = result?.silent
-      ? `<span class="workspace-status-hint">tab audio looked silent — make sure audio is playing and not muted</span>`
-      : "";
+    const canDeep = Boolean(!result?.silent && state.session?.hasCachedAudio);
+    const showPrimaryDeep = canDeep && !result?.deep;
+    const showExtendDeep = canDeep && Boolean(result?.deep && result?.canExtend);
+
+    let hintText = "";
+    if (result?.silent) {
+      hintText = "tab audio looked silent — make sure audio is playing and not muted";
+    } else if (result?.deep) {
+      const probeCount = result.deepProbes ? `${result.deepProbes} probes` : "multiple probes";
+      hintText = showExtendDeep
+        ? `tried ${probeCount} — try extended search for slowed, nightcore, or vinyl speeds`
+        : `tried ${probeCount} across EQ and pitch shifts`;
+    } else if (showPrimaryDeep) {
+      hintText = "pitched, slowed, or noisy track? try deep search on this clip";
+    }
+
+    const hintHtml = hintText ? `<span class="workspace-status-hint">${esc(hintText)}</span>` : "";
+    const actionBtnHtml = showPrimaryDeep
+      ? `<div class="workspace-status-actions"><button type="button" class="secondary-btn" id="deep-search-btn">deep search</button></div>`
+      : showExtendDeep
+        ? `<div class="workspace-status-actions"><button type="button" class="secondary-btn" id="deep-extend-btn">try extended search</button></div>`
+        : "";
+    const weakHtml = renderWeakCandidatesHtml(result?.weakCandidates);
+
     els.resultArea.innerHTML = `
       <div class="workspace-status">
         <div class="workspace-status-body">
           <span class="workspace-status-label">no match found</span>
           ${hintHtml}
+          ${actionBtnHtml}
         </div>
         <button type="button" class="result-dismiss" id="dismiss-result-btn" title="dismiss" aria-label="dismiss">×</button>
       </div>
+      ${weakHtml}
     `;
     els.resultArea.classList.remove("hidden");
+    $("deep-search-btn")?.addEventListener("click", startDeepSearch);
+    $("deep-extend-btn")?.addEventListener("click", startExtendedDeepSearch);
     $("dismiss-result-btn")?.addEventListener("click", async () => {
       const resp = await sendBg({ type: "CLEAR_RESULT" });
       if (resp?.session) state.session = resp.session;
@@ -403,7 +474,7 @@
       return;
     }
 
-    const isBusy = ["starting", "listening", "recognizing"].includes(s.status);
+    const isBusy = ["starting", "listening", "recognizing", "deep_searching"].includes(s.status);
     els.listenIdle.classList.toggle("hidden", isBusy);
     els.listenActive.classList.toggle("hidden", !isBusy);
 
@@ -411,6 +482,23 @@
       setShellState("searching");
       state.selectedHistoryResult = null;
       els.resultArea.classList.add("hidden");
+
+      const isDeep = s.status === "deep_searching";
+      els.levelMeter.classList.toggle("hidden", isDeep);
+      els.matchNowBtn.classList.toggle("hidden", isDeep);
+      els.cancelBtn.textContent = isDeep ? "stop" : "cancel";
+
+      if (isDeep) {
+        const dp = s.deepProgress || {};
+        const used = Number(dp.probesUsed) || 0;
+        const max = Math.max(1, Number(dp.maxProbes) || 16);
+        const pct = Math.max(6, Math.min(100, (used / max) * 100));
+        els.activeStatus.textContent = dp.statusText || "deep searching…";
+        els.activeTimer.textContent = `${used} / ${max}`;
+        els.listenProgressBar.style.width = `${pct.toFixed(1)}%`;
+        els.silentWarning.classList.add("hidden");
+        return;
+      }
 
       const totalSec = Math.round((s.durationMs || state.settings.clipDuration * 1000) / 1000);
       const elapsedSec = (s.elapsedMs || 0) / 1000;
@@ -550,6 +638,24 @@
     }
   }
 
+  async function startDeepSearch() {
+    state.selectedHistoryResult = null;
+    const resp = await sendBg({ type: "START_DEEP_SEARCH" });
+    if (resp?.session) {
+      state.session = resp.session;
+      renderSession();
+    }
+  }
+
+  async function startExtendedDeepSearch() {
+    state.selectedHistoryResult = null;
+    const resp = await sendBg({ type: "EXTEND_DEEP_SEARCH" });
+    if (resp?.session) {
+      state.session = resp.session;
+      renderSession();
+    }
+  }
+
   async function ensureHostPermissionFor(urlStr) {
     const parsed = parseHostPattern(urlStr);
     if (!parsed) return { ok: false, error: "enter a valid http:// or https:// URL" };
@@ -610,7 +716,8 @@
   });
 
   els.cancelBtn.addEventListener("click", async () => {
-    const resp = await sendBg({ type: "STOP_LISTEN" });
+    const type = state.session?.status === "deep_searching" ? "STOP_DEEP_SEARCH" : "STOP_LISTEN";
+    const resp = await sendBg({ type });
     if (resp?.session) {
       state.session = resp.session;
       renderSession();
@@ -765,7 +872,8 @@
     refreshHealth(state.settings.serverUrl);
 
     // Optional auto-listen on popup open (only if idle / not already active)
-    const busy = state.session && ["starting", "listening", "recognizing"].includes(state.session.status);
+    const busy =
+      state.session && ["starting", "listening", "recognizing", "deep_searching"].includes(state.session.status);
     if (state.settings.autoListen && !busy && state.activeTab) {
       startListen();
     }

@@ -6,10 +6,16 @@
  */
 
 import { OggOpusMuxer } from "./ogg-opus-muxer.js";
+import {
+  encodePcmViaWebCodecs,
+  float32ToPcm16Base64,
+  pcm16Base64ToFloat32,
+} from "./deep-search.js";
 
 const TARGET_SAMPLE_RATE = 16000;
 const OPUS_BITRATE = 32000;
 const MAX_PUBLIC_OPUS_BYTES = 245760; // safe margin under 256 KB public mode cap
+const MAX_CACHED_PCM_SAMPLES = 22 * TARGET_SAMPLE_RATE; // 22s @ 16 kHz mono
 
 let active = null;
 
@@ -59,6 +65,10 @@ async function cleanupCapture(session) {
     }
   } catch {}
 
+  if (session.pcmChunks) {
+    session.pcmChunks.length = 0;
+  }
+
   if (active === session) {
     active = null;
   }
@@ -106,6 +116,17 @@ async function finishCapture(session, reason = "complete") {
     }
   }
 
+  let pcm16Base64 = null;
+  if (reason !== "cancel" && session.pcmSampleCount >= TARGET_SAMPLE_RATE * 2) {
+    const merged = new Float32Array(session.pcmSampleCount);
+    let offset = 0;
+    for (const chunk of session.pcmChunks) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    pcm16Base64 = float32ToPcm16Base64(merged);
+  }
+
   const durationSec = Number(session.muxer.durationSeconds.toFixed(2));
   const peakLevel = session.peakLevel;
   const sessionId = session.sessionId;
@@ -129,6 +150,7 @@ async function finishCapture(session, reason = "complete") {
     type: "CAPTURE_FINAL",
     sessionId,
     oggBase64: uint8ToBase64(oggBytes),
+    pcm16Base64,
     byteLength: oggBytes.byteLength,
     durationSec,
     peakLevel,
@@ -182,6 +204,8 @@ async function startCapture({ sessionId, streamId, durationSec = 15, earlyMatch 
       vendor: "audentify",
     }),
     frameTimestampUs: 0,
+    pcmChunks: [],
+    pcmSampleCount: 0,
     startedAt: performance.now(),
     latestRms: 0,
     peakLevel: 0,
@@ -304,6 +328,13 @@ async function startCapture({ sessionId, streamId, durationSec = 15, earlyMatch 
       if (rms > 0.0015) session.nonSilentMs += 20;
 
       const frame = msg.frame; // Float32Array (320 samples @ 16 kHz = 20ms)
+      if (session.pcmSampleCount < MAX_CACHED_PCM_SAMPLES) {
+        const take = Math.min(frame.length, MAX_CACHED_PCM_SAMPLES - session.pcmSampleCount);
+        const copy = new Float32Array(take);
+        copy.set(take === frame.length ? frame : frame.subarray(0, take));
+        session.pcmChunks.push(copy);
+        session.pcmSampleCount += take;
+      }
       if (session.encoder && session.encoder.state === "configured") {
         try {
           const audioData = new AudioData({
@@ -383,5 +414,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     sendResponse({ ok: true });
     return;
+  }
+
+  if (msg.type === "ENCODE_PCM_OPUS") {
+    (async () => {
+      try {
+        const pcm = pcm16Base64ToFloat32(msg.pcm16Base64 || "");
+        const ogg = await encodePcmViaWebCodecs(pcm, msg.sampleRate || TARGET_SAMPLE_RATE, OggOpusMuxer);
+        sendResponse({ ok: true, oggBase64: uint8ToBase64(ogg) });
+      } catch (err) {
+        sendResponse({ ok: false, error: err?.message || "Opus encoding failed" });
+      }
+    })();
+    return true;
   }
 });

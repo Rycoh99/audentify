@@ -1618,7 +1618,12 @@
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || `server error (${resp.status})`);
       if (data.grpc_status && data.grpc_status !== 0) {
-        throw new Error(`Google S3 gRPC error ${data.grpc_status}: ${data.grpc_message || ""}`);
+        throw new Error(
+          data.grpc_hint ||
+            (data.grpc_status === 13
+              ? "recognition service returned an internal error — please try again or use a slightly longer clip"
+              : `Google Sound Search error ${data.grpc_status}${data.grpc_message ? `: ${data.grpc_message}` : ""}`)
+        );
       }
       if (data.matched) {
         const totalDur = info.duration || 0;
@@ -1841,7 +1846,12 @@
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(data.error || `recognition failed (${resp.status})`);
       if (data.grpc_status && data.grpc_status !== 0) {
-        throw new Error(`Google S3 gRPC error ${data.grpc_status}: ${data.grpc_message || ""}`);
+        throw new Error(
+          data.grpc_hint ||
+            (data.grpc_status === 13
+              ? "recognition service returned an internal error — please try again or use a slightly longer clip"
+              : `Google Sound Search error ${data.grpc_status}${data.grpc_message ? `: ${data.grpc_message}` : ""}`)
+        );
       }
       if (data.matched) {
         const totalDur = sess.duration || 0;
