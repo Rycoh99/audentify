@@ -12,8 +12,9 @@
 ## features
 
 * **file / video mode (local slicing):** drop any local audio or video file, scrub to the region you want, pick an audio track, and extract a short 16 kHz mono Ogg Opus clip directly in the browser via `ffmpeg.wasm` (`WORKERFS` — original file stays local, only the extracted clip is relayed, no file-size cap)
+* **deep search (client-side DSP):** progressive multi-stage search for hard clips (pitched/sped-up DJ sets, vinyl rips, slowed/nightcore, noisy room recordings) — automatically scores cleaner music-to-speech windows, sweeps coupled varispeed & safe EQ locally in the browser, verifies matches across windows, and offers an opt-in extended sweep for 33⅓↔45 RPM and key-locked tempo shifts
 * **browser extensions (`extension/chromium/`, `extension/firefox/`):** one-click tab audio recognition using native WebCodecs `AudioEncoder` + pure-JS Ogg Opus muxing (zero WASM, works directly against `audentify.rycoh.net` or a self-hosted server)
-* **url mode (self-hosted):** paste a YouTube, SoundCloud, TikTok, Instagram, Twitch, or media URL (`?t=` timestamps auto-detected) to probe and recognize just the selected slice via `yt-dlp` + `ffmpeg`
+* **url mode:** paste a YouTube, SoundCloud, TikTok, Instagram, Twitch, or media URL (`?t=` timestamps auto-detected) to probe and recognize just the selected slice via `yt-dlp` + `ffmpeg` (available self-hosted or in hardened public mode via `AUDENTIFY_URL_MODE=1`)
 * **cli & api:** standalone CLI (`recognize.py`) and a zero-ffmpeg `/api/recognize-opus` relay endpoint that works on the public instance too, with open CORS
 * **zero python dependencies:** runs on Python stdlib + `curl --http2`
 
@@ -57,21 +58,16 @@ python3 recognize.py track.mp3
 python3 recognize.py video.mkv --start 45 --duration 15 --json
 ```
 
-### docker (public / minimal)
+### docker
 
-the included `Dockerfile` ships only Python + `curl` (no `ffmpeg`, no `yt-dlp`) with `AUDENTIFY_PUBLIC_MODE=1` and `AUDENTIFY_URL_MODE=0` by default
+the included `Dockerfile` + `compose.yaml` ship minimal by default (Python + `curl` only, `AUDENTIFY_PUBLIC_MODE=1`, `AUDENTIFY_URL_MODE=0`, non-root read-only container):
 
 ```bash
-docker build -t audentify .
-docker run -d --name audentify --restart unless-stopped \
-  --read-only --tmpfs /tmp:noexec,nosuid,nodev,size=16m \
-  --cap-drop=ALL --security-opt=no-new-privileges \
-  --pids-limit 64 --memory 256m \
-  -p 127.0.0.1:8765:8765 \
-  audentify
+cp .env.example .env   # optional — edit to enable URL mode, proxy, or parallel deep search
+docker compose up -d --build
 ```
 
-to opt into hardened public URL mode (`yt-dlp` + `ffmpeg` + SSRF protection + platform-only extractor allowlist):
+to opt into hardened public URL mode (`yt-dlp` + `ffmpeg` + `nodejs` + SSRF protection + platform-only extractor allowlist), set `INSTALL_URL_TOOLS=1` and `AUDENTIFY_URL_MODE=1` in `.env` and rebuild with `docker compose up -d --build`, or build/run directly:
 
 ```bash
 docker build --build-arg INSTALL_URL_TOOLS=1 -t audentify .
