@@ -1,0 +1,23 @@
+services:
+  audentify:
+    image: audentify
+    build:
+      context: .
+      args:
+        INSTALL_URL_TOOLS: ${INSTALL_URL_TOOLS:-0}
+    container_name: audentify
+    restart: unless-stopped
+    read_only: true
+    env_file:
+      - path: .env
+        required: false
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:8765:8765"
