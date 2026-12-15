@@ -234,9 +234,12 @@
     if (!base) return "web";
     const brands = {
       youtube: "YouTube",
+      youtubeytbe: "YouTube",
       soundcloud: "SoundCloud",
       tiktok: "TikTok",
+      "vm.tiktok": "TikTok",
       instagram: "Instagram",
+      instagramios: "Instagram",
       twitch: "Twitch",
       vimeo: "Vimeo",
       bandcamp: "Bandcamp",
@@ -246,6 +249,7 @@
       mixcloud: "Mixcloud",
       bilibili: "Bilibili",
       facebook: "Facebook",
+      facebookredirecturl: "Facebook",
       streamable: "Streamable",
     };
     return brands[base] || base;

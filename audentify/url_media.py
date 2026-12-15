@@ -14,10 +14,12 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
+from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlsplit, urlunsplit
 
 from .audio import encode_file_to_ogg_opus
 
@@ -26,10 +28,14 @@ ALLOWED_PROXY_SCHEMES = ("http", "https", "socks4", "socks4a", "socks5", "socks5
 
 # Safe, platform-only extractor allowlist for public URL mode (explicitly excludes `generic`)
 DEFAULT_PUBLIC_EXTRACTORS = (
-    "youtube,youtube:clip,soundcloud,soundcloud:set,tiktok,instagram,instagram:story,"
-    "twitch:vod,twitch:clips,vimeo,bandcamp,bandcamp:album,twitter,reddit,"
-    "dailymotion,mixcloud,bilibili,facebook,facebook:reel,streamable"
+    "youtube,youtube:clip,YoutubeYtBe,soundcloud,soundcloud:set,tiktok,vm.tiktok,"
+    "instagram,instagram:story,InstagramIOS,twitch:vod,twitch:clips,vimeo,"
+    "bandcamp,bandcamp:album,twitter,reddit,dailymotion,mixcloud,bilibili,"
+    "facebook,facebook:reel,FacebookRedirectURL,streamable"
 )
+
+# Known mobile shortlink domains that lack a dedicated yt-dlp extractor and only return a 30x redirect
+_SAFE_SHORTLINK_HOSTS = frozenset({"on.soundcloud.com", "redd.it", "fb.watch"})
 
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 _BENCHMARK_NET = ipaddress.ip_network("198.18.0.0/15")
@@ -38,7 +44,7 @@ _NAT64_WKP_NET = ipaddress.ip_network("64:ff9b::/96")
 _NAT64_LOCAL_NET = ipaddress.ip_network("64:ff9b:1::/48")
 _NUMERIC_LABEL_RE = re.compile(r"^(?:0[xX][0-9a-fA-F]+|0[0-7]+|\d+)$")
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
-_EXTRACTOR_TOKEN_RE = re.compile(r"^[A-Za-z0-9:_-]{1,64}$")
+_EXTRACTOR_TOKEN_RE = re.compile(r"^[A-Za-z0-9.:_-]{1,64}$")
 _BLOCKED_HEADERS = frozenset(
     {"host", "proxy-authorization", "transfer-encoding", "content-length", "connection", "upgrade"}
 )
@@ -147,6 +153,53 @@ def clean_media_url(raw_url: str) -> str:
 
     new_query = urlencode(kept, doseq=True)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, new_query, parsed.fragment))
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _resolve_known_shortlink(url: str, max_hops: int = 3) -> str:
+    """Safely expand known mobile shortlink domains (on.soundcloud.com, redd.it, fb.watch) with SSRF checks on every hop."""
+    current = url
+    opener = urllib.request.build_opener(_NoRedirectHandler())
+    for _ in range(max_hops):
+        host = (urlsplit(current).hostname or "").lower()
+        if host not in _SAFE_SHORTLINK_HOSTS:
+            break
+        req = urllib.request.Request(
+            current,
+            method="HEAD",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        location = None
+        try:
+            with opener.open(req, timeout=8) as resp:
+                location = resp.headers.get("Location")
+        except urllib.error.HTTPError as err:
+            if 300 <= err.code < 400:
+                location = err.headers.get("Location")
+            elif err.code == 405:
+                # Some shorteners reject HEAD; retry GET without reading body
+                req_get = urllib.request.Request(current, method="GET", headers={"User-Agent": "Mozilla/5.0"})
+                try:
+                    with opener.open(req_get, timeout=8) as resp:
+                        location = resp.headers.get("Location")
+                except urllib.error.HTTPError as err2:
+                    if 300 <= err2.code < 400:
+                        location = err2.headers.get("Location")
+                except Exception:
+                    break
+            else:
+                break
+        except Exception:
+            break
+        if not location:
+            break
+        next_url = urljoin(current, location.strip())
+        current = validate_public_url(next_url, resolve_dns=True)
+    return current
 
 
 def validate_public_url(raw_url: str, *, resolve_dns: bool = True) -> str:
@@ -457,6 +510,7 @@ class UrlMediaStore:
             raise RuntimeError("yt-dlp and ffmpeg are required for url mode.")
 
         url = validate_public_url(raw_url, resolve_dns=True)
+        url = _resolve_known_shortlink(url)
         url = clean_media_url(url)
         self.cleanup_expired()
 
