@@ -58,7 +58,7 @@ MAX_CONNECTIONS = max(8, int(os.environ.get("AUDENTIFY_MAX_CONNECTIONS", "64")))
 JOB_QUEUE_TIMEOUT_S = 15.0
 DEEP_MAX_PROBES = int(os.environ.get("AUDENTIFY_DEEP_MAX_PROBES", "16" if PUBLIC_MODE else "32"))
 DEEP_EXTENDED_PROBES = int(os.environ.get("AUDENTIFY_DEEP_EXTENDED_PROBES", "8" if PUBLIC_MODE else "16"))
-DEEP_COOLDOWN_S = float(os.environ.get("AUDENTIFY_DEEP_COOLDOWN_S", "60" if PUBLIC_MODE else "0"))
+DEEP_COOLDOWN_S = float(os.environ.get("AUDENTIFY_DEEP_COOLDOWN_S", "0"))
 SOCKET_TIMEOUT_S = 15.0
 
 # Client-side ffmpeg.wasm sends ~40-120 KB Ogg Opus clips; tighter cap in public mode

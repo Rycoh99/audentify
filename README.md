@@ -98,7 +98,7 @@ supports `.env` (see `.env.example`) as well as standard environment variables (
 | `AUDENTIFY_MAX_CONCURRENT` | `6` | max concurrent recognition/media jobs |
 | `AUDENTIFY_DEEP_MAX_PROBES` | `32` (`16` public) | base Deep Search probe budget per session |
 | `AUDENTIFY_DEEP_EXTENDED_PROBES` | `16` (`8` public) | one-time Stage 3 extended Deep Search bonus probes |
-| `AUDENTIFY_DEEP_COOLDOWN_S` | `0` (`60` public) | per-IP cooldown in seconds between Deep Search sessions |
+| `AUDENTIFY_DEEP_COOLDOWN_S` | `0` | optional per-IP cooldown in seconds between Deep Search sessions (`0` = disabled) |
 | `AUDENTIFY_TRUST_PROXY` | `auto` | auto-detects Cloudflare (`CF-Connecting-IP`) and reverse-proxy headers when the TCP peer is loopback/private (`auto`/`1`/`0`) |
 | `AUDENTIFY_CORS_ORIGIN` | `*` | `Access-Control-Allow-Origin` header value |
 | `AUDENTIFY_YTDLP_EXTRACTORS` | *(platform allowlist)* | comma-separated `yt-dlp --ies` allowlist in public mode (`generic` is always excluded) |

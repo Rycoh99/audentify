@@ -66,7 +66,7 @@ class DeepSessionStore:
         self,
         base_probes: int = 16,
         extended_probes: int = 8,
-        cooldown_seconds: float = 60.0,
+        cooldown_seconds: float = 0.0,
         ttl_seconds: float = 180.0,
         max_sessions: int = 512,
         max_cooldowns: int = 10000,
